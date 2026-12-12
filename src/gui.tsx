@@ -35,6 +35,7 @@ import {
   type ZenActivityInfo,
 } from "./gui/stores.ts"
 import { LimitsStrip, MiniBar, SectionDivider, Sparkline, amberText } from "./gui/components.tsx"
+import type { IdentityDisplay } from "./settings/index.ts"
 import { message } from "./i18n/index.ts"
 import {
   type CardErrorCode,
@@ -62,6 +63,7 @@ import {
   displayPercent,
   formatTokensCompact,
   formatUsd,
+  identityText,
   paceSummaryText,
   relativeAge,
   resetText,
@@ -167,6 +169,7 @@ export default Plugin.define({
       dialogPace: true,
       dialogSparkline: true,
       dialogSource: true,
+      identityDisplay: "full",
       burnSpikePct: 20,
     }),
     "gui.alerts": Store.global(AlertRecord, ALERT_RECORD_INITIAL),
@@ -270,6 +273,12 @@ export default Plugin.define({
           systemNotifications: (value) => {
             prefs.update((d) => {
               d.systemNotifications = value
+            })
+          },
+          identityDisplay: (value) => {
+            if (value !== "full" && value !== "masked" && value !== "hidden") return
+            custom.update((d) => {
+              d.identityDisplay = value
             })
           },
           warnThreshold: (value) => {
@@ -404,6 +413,7 @@ export default Plugin.define({
         dialogPace: true,
         dialogSparkline: true,
         dialogSource: true,
+        identityDisplay: "full",
         burnSpikePct: 20,
       })
       await Promise.all([
@@ -413,6 +423,7 @@ export default Plugin.define({
           weekly: true,
           monthly: true,
           showRemaining: false,
+          identityDisplay: "full",
           warnThreshold: 80,
           burnSpikePct: 20,
           langOverride: "auto",
@@ -1226,6 +1237,11 @@ export default Plugin.define({
         { value: "relative" as const, label: t("settings.resetFormat.relative") },
         { value: "absolute" as const, label: t("settings.resetFormat.absolute") },
       ]
+      const identityOptions = () => [
+        { value: "full" as const, label: t("settings.identity.full") },
+        { value: "masked" as const, label: t("settings.identity.masked") },
+        { value: "hidden" as const, label: t("settings.identity.hidden") },
+      ]
       return (
         <>
           <SettingField
@@ -1260,6 +1276,24 @@ export default Plugin.define({
                   d.resetFormat = value
                 })
               }
+            />
+          </SettingField>
+          <SettingField
+            page={props.page}
+            id="opencode-limits-go-identity"
+            title={t("settings.identity.title")}
+            description={t("settings.identity.description")}
+          >
+            <ui.Select<IdentityDisplay>
+              label={t("settings.identity.title")}
+              options={identityOptions()}
+              value={custom.value.identityDisplay ?? "full"}
+              onChange={(value) => {
+                custom.update((d) => {
+                  d.identityDisplay = value
+                })
+                pushSharedPrefs({ identityDisplay: value })
+              }}
             />
           </SettingField>
           <SettingField
@@ -1733,7 +1767,12 @@ export default Plugin.define({
           const c = current()
           const age = relativeAge(c.checkedAtMs, now(), lang())
           const updatedPart = age ? t("limits.updated", { age }) : c.checkedAt
-          return [c.org, c.email, updatedPart].filter(Boolean).join(" · ")
+          return [
+            identityText(c.org, c.email, custom.value.identityDisplay ?? "full", t("limits.identityHidden")),
+            updatedPart,
+          ]
+            .filter(Boolean)
+            .join(" · ")
         }
 
         const handleRefresh = async () => {
@@ -2212,6 +2251,12 @@ export default Plugin.define({
           title: t("settings.zenStats.title"),
           description: t("settings.zenStats.description"),
           keywords: "zen stats spend models budgets",
+        },
+        {
+          id: "opencode-limits-go-identity",
+          title: t("settings.identity.title"),
+          description: t("settings.identity.description"),
+          keywords: "account email identity privacy mask hide redact",
         },
         {
           id: "opencode-limits-go-dialogsource",

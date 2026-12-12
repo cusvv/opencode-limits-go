@@ -50,9 +50,9 @@ TUI is intentionally one line in the sidebar:
 - Alerts are deduplicated per account/window/reset, persisted in TUI storage across `/reload`, and never fire on stale disk-cache data.
 
 ### Deep customization
-- **Desktop GUI**: window selection, auto-focus, auto-hide below `50%` / `70%` / `80%`, four bar palettes, three densities, indicator styles (`Bar + %`, text, bars), remaining-% mode, reset countdown modes, 24h/12h clocks, per-block dialog toggles.
-- **TUI**: bars, remaining-% mode, window filter, alert threshold, fast-burn sensitivity, mute, hide-strip, plain ASCII, language override, and persisted alert state.
-- **GUI ↔ TUI sync**: window filters, `% left`, alerts, thresholds, burn-spike sensitivity, and language sync via plugin RPC (or `options` in `opencode.json`).
+- **Desktop GUI**: window selection, auto-focus, auto-hide below `50%` / `70%` / `80%`, four bar palettes, three densities, indicator styles (`Bar + %`, text, bars), remaining-% mode, reset countdown modes, 24h/12h clocks, per-block dialog toggles, and account identity display (full / masked / hidden).
+- **TUI**: bars, remaining-% mode, window filter, alert threshold, fast-burn sensitivity, mute, hide-strip, plain ASCII, language override, account identity display, and persisted alert state.
+- **GUI ↔ TUI sync**: window filters, `% left`, alerts, thresholds, burn-spike sensitivity, account identity display, and language sync via plugin RPC (or `options` in `opencode.json`).
 
 ### Credentials and updates
 - Works with OpenCode Console **OAuth** (`opencode`), saved **API keys** (`opencode-go` / `opencode`), env vars (`OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY`, `OPENCODE_ZEN_API_KEY`), plugin options, `opencode auth export`, and legacy `auth.json`.
@@ -154,6 +154,7 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 | System notifications | Yes | Yes |
 | Bars / remaining % / window filter | Yes | Yes |
 | Alert threshold / burn-spike / mute | Yes | Yes |
+| Account identity (full / masked / hidden) | Yes | Yes |
 | Hide strip / plain ASCII | Placement **Hidden** | Settings |
 | Palettes, density, auto-hide, 12h clock | Yes | No (24h only) |
 | Settings sync with the other UI | Yes | Yes |
@@ -167,6 +168,7 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 | Poll interval | 90s (3× slower when Desktop is minimized) |
 | Alert threshold | 80% and 100% |
 | System notifications | Off; when enabled, 100% only, max once per 10 min |
+| Account identity | Full; mask or hide in dialog settings (shared with TUI) |
 | Fast-burn spike | +20% in 5–30 min |
 | Auto-update | On for release installs; ignored for git/`local-plugins` installs |
 | Language | Follow OpenCode UI (TUI falls back to `OPENCODE_LANG`/`LC_ALL`/`LANG`) |

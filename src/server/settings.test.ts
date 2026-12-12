@@ -30,6 +30,7 @@ test("sanitizeSharedPrefs keeps known typed keys and drops everything else", () 
     showRemaining: 1,
     alerts: false,
     systemNotifications: true,
+    identityDisplay: "masked",
     warnThreshold: 75,
     burnSpikePct: Number.NaN,
     langOverride: "de",
@@ -41,8 +42,10 @@ test("sanitizeSharedPrefs keeps known typed keys and drops everything else", () 
     monthly: true,
     alerts: false,
     systemNotifications: true,
+    identityDisplay: "masked",
     warnThreshold: 75,
   })
+  assert.equal(sanitizeSharedPrefs({ identityDisplay: "blurred" }).identityDisplay, undefined)
   assert.equal(sanitizeSharedPrefs(null).rolling, undefined)
   assert.deepEqual(sanitizeSharedPrefs("nope"), {})
 })

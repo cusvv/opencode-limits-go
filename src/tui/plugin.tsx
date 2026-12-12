@@ -21,9 +21,11 @@ import {
   formatTokensCompact,
   formatTuiSidebar,
   formatUsd,
+  identityText,
   relativeAge,
   span,
 } from "../present/index.ts"
+import type { IdentityDisplay } from "../settings/index.ts"
 
 type TuiPrefs = VisibleWindows & {
   showBars?: boolean
@@ -33,6 +35,7 @@ type TuiPrefs = VisibleWindows & {
   langOverride?: string
   alerts?: boolean
   systemNotifications?: boolean
+  identityDisplay?: IdentityDisplay
   hidden?: boolean
   plain?: boolean
 }
@@ -58,6 +61,7 @@ export default Plugin.define({
         langOverride: "auto",
         alerts: true,
         systemNotifications: false,
+        identityDisplay: "full",
         hidden: false,
         plain: false,
       },
@@ -99,6 +103,11 @@ export default Plugin.define({
       void pending?.catch(() => {})
     }
 
+    const accountTitle = (org: string, email: string): string =>
+      ["OpenCode Go", identityText(org, email, tuiPrefs.identityDisplay ?? "full", copy().identityHidden)]
+        .filter(Boolean)
+        .join(" · ")
+
     async function pullSharedPrefs() {
       try {
         const shared = (await ctx.client.rpc(Limits).getPrefs({}, { signal: stopCtrl.signal })) as Record<
@@ -127,6 +136,9 @@ export default Plugin.define({
             },
             systemNotifications: (value) => {
               d.systemNotifications = value
+            },
+            identityDisplay: (value) => {
+              if (value === "full" || value === "masked" || value === "hidden") d.identityDisplay = value
             },
             langOverride: (value) => {
               d.langOverride = value
@@ -481,7 +493,7 @@ export default Plugin.define({
               const cached = card()
               if (cached?.ok) {
                 ctx.ui.dialog.alert({
-                  title: `OpenCode Go · ${cached.org}${cached.email ? ` · ${cached.email}` : ""}`,
+                  title: accountTitle(cached.org, cached.email),
                   message: cardDetail(
                     cached,
                     now,
@@ -503,7 +515,7 @@ export default Plugin.define({
               extra.push(c.fallbackHint)
             }
             ctx.ui.dialog.alert({
-              title: `OpenCode Go · ${result.org}${result.email ? ` · ${result.email}` : ""}`,
+              title: accountTitle(result.org, result.email),
               message: cardDetail(
                 result,
                 now,
@@ -542,6 +554,7 @@ export default Plugin.define({
                   { title: c.spikeItem(spikeAt()), value: "spike" },
                   { title: c.toggleAlerts(alertsOn()), value: "alerts" },
                   { title: c.toggleSystemNotify(tuiPrefs.systemNotifications === true), value: "system" },
+                  { title: c.identityItem(tuiPrefs.identityDisplay ?? "full"), value: "identity" },
                   { title: c.toggleHidden(tuiPrefs.hidden === true), value: "hidden" },
                   { title: c.togglePlain(tuiPrefs.plain === true), value: "plain" },
                   { title: c.languageItem(tuiPrefs.langOverride ?? "auto"), value: "lang" },
@@ -588,6 +601,14 @@ export default Plugin.define({
                   d.systemNotifications = next
                 })
                 pushSharedPrefs({ systemNotifications: next })
+              } else if (action === "identity") {
+                const values = ["full", "masked", "hidden"] as const
+                const current = (tuiPrefs.identityDisplay ?? "full") as (typeof values)[number]
+                const next = values[(values.indexOf(current) + 1) % values.length]
+                await setTuiPrefs((d) => {
+                  d.identityDisplay = next
+                })
+                pushSharedPrefs({ identityDisplay: next })
               } else if (action === "hidden") {
                 await setTuiPrefs((d) => {
                   d.hidden = !tuiPrefs.hidden

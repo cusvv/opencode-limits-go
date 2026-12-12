@@ -5,6 +5,7 @@ export const SHARED_PREF_KEYS = [
   "showRemaining",
   "alerts",
   "systemNotifications",
+  "identityDisplay",
   "warnThreshold",
   "burnSpikePct",
   "langOverride",
@@ -20,6 +21,7 @@ export type SharedPrefHandlers = {
   showRemaining?: (value: boolean) => void
   alerts?: (value: boolean) => void
   systemNotifications?: (value: boolean) => void
+  identityDisplay?: (value: string) => void
   warnThreshold?: (value: number) => void
   burnSpikePct?: (value: number) => void
   langOverride?: (value: LangChoice) => void
@@ -57,6 +59,7 @@ export function applySharedPrefs(shared: Record<string, unknown> | null | undefi
   if (typeof shared.systemNotifications === "boolean") {
     handlers.systemNotifications?.(shared.systemNotifications)
   }
+  if (typeof shared.identityDisplay === "string") handlers.identityDisplay?.(shared.identityDisplay)
   if (typeof shared.warnThreshold === "number") handlers.warnThreshold?.(shared.warnThreshold)
   if (typeof shared.burnSpikePct === "number") handlers.burnSpikePct?.(shared.burnSpikePct)
   if (isLangChoice(shared.langOverride)) handlers.langOverride?.(shared.langOverride)

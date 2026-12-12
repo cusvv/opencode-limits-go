@@ -12,8 +12,29 @@ import {
   tightestRow,
 } from "../core/index.ts"
 import { message, type MessageKey } from "../i18n/index.ts"
+import type { IdentityDisplay } from "../settings/index.ts"
 
 const pad = (n: number) => String(n).padStart(2, "0")
+
+/** Masks an email local part; the domain stays readable. */
+export function maskEmail(email: string): string {
+  if (!email) return ""
+  const at = email.lastIndexOf("@")
+  if (at <= 0) return `${email[0]}******`
+  return `${email[0]}******${email.slice(at)}`
+}
+
+/** Account identity for dialog titles; hidden mode returns only the label. */
+export function identityText(
+  org: string,
+  email: string,
+  mode: IdentityDisplay,
+  hiddenLabel: string,
+): string {
+  if (mode === "hidden") return hiddenLabel
+  const shown = mode === "masked" ? maskEmail(email) : email
+  return [org, shown].filter(Boolean).join(" · ")
+}
 
 export function shortDate(isoOrMs: string | number, timeFormat: TimeFormat = "24h"): string {
   const d = new Date(isoOrMs)

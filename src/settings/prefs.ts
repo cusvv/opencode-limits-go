@@ -1,6 +1,9 @@
 export const LANG_OVERRIDES = ["auto", "en", "ru"] as const
 export type LangOverride = (typeof LANG_OVERRIDES)[number]
 
+export const IDENTITY_DISPLAYS = ["full", "masked", "hidden"] as const
+export type IdentityDisplay = (typeof IDENTITY_DISPLAYS)[number]
+
 /** Preferences shared between the server and every UI. */
 export type SharedPrefs = {
   rolling: boolean
@@ -9,6 +12,7 @@ export type SharedPrefs = {
   showRemaining: boolean
   alerts: boolean
   systemNotifications: boolean
+  identityDisplay: IdentityDisplay
   warnThreshold: number
   burnSpikePct: number
   langOverride: LangOverride
@@ -23,6 +27,7 @@ export const SHARED_PREFS_DEFAULTS: SharedPrefs = {
   showRemaining: false,
   alerts: true,
   systemNotifications: false,
+  identityDisplay: "full",
   warnThreshold: 80,
   burnSpikePct: 20,
   langOverride: "auto",
@@ -30,6 +35,10 @@ export const SHARED_PREFS_DEFAULTS: SharedPrefs = {
 
 export function isLangOverride(value: unknown): value is LangOverride {
   return value === "auto" || value === "en" || value === "ru"
+}
+
+export function isIdentityDisplay(value: unknown): value is IdentityDisplay {
+  return value === "full" || value === "masked" || value === "hidden"
 }
 
 /** Keeps only known preference keys with the right types; drops everything else. */
@@ -43,6 +52,7 @@ export function sanitizeSharedPrefs(raw: unknown): SharedPrefsPatch {
   if (typeof rec.showRemaining === "boolean") out.showRemaining = rec.showRemaining
   if (typeof rec.alerts === "boolean") out.alerts = rec.alerts
   if (typeof rec.systemNotifications === "boolean") out.systemNotifications = rec.systemNotifications
+  if (isIdentityDisplay(rec.identityDisplay)) out.identityDisplay = rec.identityDisplay
   if (typeof rec.warnThreshold === "number" && Number.isFinite(rec.warnThreshold)) out.warnThreshold = rec.warnThreshold
   if (typeof rec.burnSpikePct === "number" && Number.isFinite(rec.burnSpikePct)) out.burnSpikePct = rec.burnSpikePct
   if (isLangOverride(rec.langOverride)) out.langOverride = rec.langOverride

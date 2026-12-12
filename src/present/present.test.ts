@@ -22,7 +22,9 @@ import {
   formatTokensCompact,
   formatTuiSidebar,
   formatUsd,
+  identityText,
   localizeRows,
+  maskEmail,
   paceSummaryText,
   relativeAge,
   resetAlertMessage,
@@ -50,6 +52,16 @@ test("i18n dictionaries have the same non-empty key set in EN and RU", () => {
     assert.ok(en[key].trim().length > 0, `empty EN value for ${key}`)
     assert.ok(ru[key].trim().length > 0, `empty RU value for ${key}`)
   }
+})
+
+test("identity display masks only the email local part and hides the account on request", () => {
+  assert.equal(maskEmail("dev@example.com"), "d******@example.com")
+  assert.equal(maskEmail("a@b.c"), "a******@b.c")
+  assert.equal(maskEmail("no-domain"), "n******")
+  assert.equal(maskEmail(""), "")
+  assert.equal(identityText("Personal", "dev@example.com", "full", "Account hidden"), "Personal · dev@example.com")
+  assert.equal(identityText("Personal", "dev@example.com", "masked", "Account hidden"), "Personal · d******@example.com")
+  assert.equal(identityText("Personal", "dev@example.com", "hidden", "Account hidden"), "Account hidden")
 })
 
 test("window labels come from the shared dictionaries", () => {

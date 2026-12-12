@@ -16,6 +16,9 @@ export const TUI_COPY = {
     togglePlain: (on: boolean) => `Plain ASCII (no ⚡/█): ${on ? "ON" : "OFF"}`,
     toggleAlerts: (on: boolean) => `Alerts: ${on ? "ON" : "OFF"}`,
     toggleSystemNotify: (on: boolean) => `System notifications (100% only): ${on ? "ON" : "OFF"}`,
+    identityItem: (v: string) =>
+      `Account display: ${v === "masked" ? "Masked email" : v === "hidden" ? "Hidden" : "Full"}`,
+    identityHidden: "account hidden",
     spikeItem: (v: number) => `Fast-burn alert: ${v > 0 ? `+${v}% in 5–30 min` : "OFF"}`,
     languageItem: (v: string) => `Language: ${v === "auto" ? "Auto" : v.toUpperCase()}`,
     pickWindows: "Choose sidebar windows…",
@@ -57,6 +60,9 @@ export const TUI_COPY = {
     togglePlain: (on: boolean) => `Простой ASCII (без ⚡/█): ${on ? "ВКЛ" : "ВЫКЛ"}`,
     toggleAlerts: (on: boolean) => `Уведомления: ${on ? "ВКЛ" : "ВЫКЛ"}`,
     toggleSystemNotify: (on: boolean) => `Системные уведомления (только 100%): ${on ? "ВКЛ" : "ВЫКЛ"}`,
+    identityItem: (v: string) =>
+      `Отображение аккаунта: ${v === "masked" ? "Почта замаскирована" : v === "hidden" ? "Скрыт" : "Полностью"}`,
+    identityHidden: "аккаунт скрыт",
     spikeItem: (v: number) => `Алерт резкого расхода: ${v > 0 ? `+${v}% за 5–30 мин` : "ВЫКЛ"}`,
     languageItem: (v: string) => `Язык: ${v === "auto" ? "Авто" : v.toUpperCase()}`,
     pickWindows: "Выбрать окна в панели…",

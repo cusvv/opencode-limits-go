@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import type { LimitCard, ProviderActivitySummary, StripMode, TimeFormat } from "../core/index.ts"
+import { IDENTITY_DISPLAYS } from "../settings/index.ts"
 
 export const CONSOLE_URL = "https://opencode.ai/console"
 
@@ -111,5 +112,6 @@ export const CustomizePrefs = Schema.Struct({
   dialogPace: Schema.Boolean,
   dialogSparkline: Schema.Boolean,
   dialogSource: Schema.Boolean,
+  identityDisplay: Schema.optional(Schema.Literals(IDENTITY_DISPLAYS)),
   burnSpikePct: Schema.Number,
 })

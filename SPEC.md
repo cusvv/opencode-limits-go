@@ -51,6 +51,7 @@ OpenCode v2.3+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - `autoUpdate` is server-owned with options > storage — an intentional exception to the shared-prefs order.
 - A failed pref push shows an error and pulls the server value back; UI never silently keeps a rejected value.
 - GUI-only prefs: palette, density, placement, time/reset format, dialog toggles, poll interval.
+- `identityDisplay` is shared: `full`, `masked` (email local part becomes the first character plus `******`), or `hidden` (org/email are replaced with a localized label in GUI/TUI titles).
 
 ## Alerts
 
