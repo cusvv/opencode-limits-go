@@ -365,20 +365,29 @@ function createViews(deps) {
                         textAlign: "end",
                         tabular: true,
                     }),
-                    ui.text(
-                        [
-                            fmt.resetLine(row, now, l, p.timeFormat, p.resetFormat, t),
-                            row.status === "limited"
-                                ? t("limits.limited")
-                                : row.status !== "ok" && row.status
-                                  ? row.status
-                                  : "",
-                            verdict && verdict.kind !== "fits" ? core.windowVerdictText(verdict, l) : "",
-                        ]
-                            .filter(Boolean)
-                            .join(" · "),
-                        { key: "reset", size: 11, color: "text-weak", grow: 1, shrink: true, truncate: true },
-                    ),
+                    ui.col({ key: "meta", grow: 1, shrink: true, minW: 0, gap: 2 }, [
+                        ui.text(
+                            [
+                                fmt.resetLine(row, now, l, p.timeFormat, p.resetFormat, t),
+                                row.status === "limited"
+                                    ? t("limits.limited")
+                                    : row.status !== "ok" && row.status
+                                      ? row.status
+                                      : "",
+                            ]
+                                .filter(Boolean)
+                                .join(" · "),
+                            { key: "reset", size: 11, color: "text-weak", wrap: true },
+                        ),
+                        verdict && verdict.kind !== "fits"
+                            ? ui.text(core.windowVerdictText(verdict, l), {
+                                  key: "verdict",
+                                  size: 10,
+                                  color: verdict.kind === "exhausted" ? "status-danger" : "status-warning",
+                                  wrap: true,
+                              })
+                            : null,
+                    ]),
                 ]
                 if (row.delta1h && row.delta1h > 0) {
                     rowChildren.push(
@@ -418,8 +427,8 @@ function createViews(deps) {
                 const line = `${core.paceSummaryText(pace, l)}${(hasExhausted || pace.kind === "hot") && zenLeft ? ` · ${zenLeft}` : ""}`
                 body.push(
                     ui.col({ key: "pace", gap: 3, pad: 7, px: 10, radius: 8, border: tone.border, fill: tone.fill }, [
-                        ui.text(line, { size: 11, color: tone.color }),
-                        ui.text(t("limits.paceExplain"), { size: 10, color: "text-weak" }),
+                        ui.text(line, { size: 11, color: tone.color, wrap: true }),
+                        ui.text(t("limits.paceExplain"), { size: 10, color: "text-weak", wrap: true }),
                     ]),
                 )
             }
@@ -617,7 +626,7 @@ function createViews(deps) {
 
         const description =
             c && c.ok ? fmt.dialogDescription(c, now, s.identityDisplay, t, l) : c ? "" : "…"
-        return ui.col({ key: "limits-dialog", w: 460, gap: 9 }, [
+        return ui.col({ key: "limits-dialog", w: 520, gap: 9 }, [
             ui.dialogHeader({
                 key: "header",
                 title: t("command.limits"),
