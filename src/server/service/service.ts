@@ -70,6 +70,13 @@ export type LimitsServiceDeps = {
 
 export type PrefsView = SharedPrefs & { autoUpdate: boolean }
 
+export type AccountInfo = {
+  id: string
+  org: string
+  email: string
+  source: string
+}
+
 export type Diagnostics = {
   version: string
   cache: { ok: boolean; ageMs: number; source: string; accountId?: string; revision?: number }
@@ -93,6 +100,7 @@ export type LimitsService = {
   getPrefs(): Promise<PrefsView>
   setPrefs(input: unknown): Promise<PrefsView>
   history(): Promise<{ snapshots: UsageSnapshot[] }>
+  accounts(): Promise<{ accounts: AccountInfo[] }>
   updateStatus(input: unknown): Promise<UpdateStatus>
   installUpdate(): Promise<InstallResult>
   setUpdateConfig(input: unknown): Promise<{ autoUpdate: boolean }>
@@ -157,6 +165,26 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
   const history = createHistoryStore({ storage })
   const lastGood = createLastGoodStore({ storage })
   const identity = createAccountIdentity({ storage })
+  const fingerprints = new Map<string, string>()
+
+  async function fingerprint(access: string): Promise<string> {
+    const cached = fingerprints.get(access)
+    if (cached !== undefined) return cached
+    const id = await identity.accountId(access).catch(() => "")
+    if (id) fingerprints.set(access, id)
+    return id
+  }
+
+  function dedupeAccess(list: Identity[]): Identity[] {
+    const seen = new Set<string>()
+    const out: Identity[] = []
+    for (const item of list) {
+      if (!item.access || seen.has(item.access)) continue
+      seen.add(item.access)
+      out.push(item)
+    }
+    return out
+  }
 
   let epoch = 0
   let lastAccountId: string | undefined
@@ -218,9 +246,11 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
             ? savedAuto
             : true
       diskCache = await lastGood.load()
-      const savedHistory = await history.load()
-      if (diskCache?.accountId && savedHistory.account && savedHistory.account !== diskCache.accountId) {
-        await history.clear()
+      await history.load()
+      const selectedAccount = prefs.get().activeAccount
+      if (selectedAccount && diskCache?.accountId && diskCache.accountId !== selectedAccount) {
+        diskCache = null
+        await lastGood.clear()
       }
       lastAccountId = diskCache?.accountId
       cache.begin(epoch)
@@ -248,16 +278,12 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
     lastAccountId = next.accountId
     void lastGood.save(next)
     scheduleResetTimer(next.rows)
-    const previous = history.get()
-    const account = next.accountId || previous.account
-    const base = previous.account && next.accountId && previous.account !== next.accountId ? [] : previous.snapshots
-    const snapshots = recordUsageSnapshot(base, next.rows, next.checkedAtMs)
+    const account = next.accountId || history.get().account
+    const previous = history.get(account)
+    const snapshots = recordUsageSnapshot(previous.snapshots, next.rows, next.checkedAtMs)
     const prevLast = previous.snapshots.at(-1)
     const nextLast = snapshots.at(-1)
-    const changed =
-      account !== previous.account ||
-      snapshots.length !== previous.snapshots.length ||
-      prevLast?.at !== nextLast?.at
+    const changed = snapshots.length !== previous.snapshots.length || prevLast?.at !== nextLast?.at
     if (changed) void history.save(account, snapshots)
   }
 
@@ -272,8 +298,7 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
 
     async function failureAccountId(): Promise<string | undefined> {
       if (!lastAttemptedAccess) return undefined
-      const fingerprint = await identity.accountId(lastAttemptedAccess).catch(() => "")
-      return fingerprint || undefined
+      return (await fingerprint(lastAttemptedAccess)) || undefined
     }
 
     async function tryList(candidates: Identity[]): Promise<CachedRaw | null> {
@@ -290,7 +315,7 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
             await deps.fetchUsage(id.access, Math.min(HTTP_TIMEOUT, remaining), lifetime.signal),
             loadedAt,
           )
-          const accountId = await identity.accountId(id.access).catch(() => "")
+          const accountId = await fingerprint(id.access)
           return {
             ok: true,
             org: id.org ?? "OpenCode Go",
@@ -322,30 +347,54 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
       return null
     }
 
+    async function loadFallback(freshCli = false): Promise<Identity[]> {
+      try {
+        return await withDeadline(
+          deps.credentials.listFallback(freshCli ? { freshCli: true } : undefined),
+          deadline - now(),
+        )
+      } catch (error) {
+        lastError = error
+        return [] as Identity[]
+      }
+    }
+
     const primaryList = await withDeadline(deps.credentials.listPrimary(), deadline - now()).catch((error) => {
       lastError = error
       fatal = true
       return [] as Identity[]
     })
-    const primary = await tryList(primaryList)
-    if (primary) return primary
 
-    if (!fatal && !disposed && now() < deadline - 200) {
-      const fallbackList = await withDeadline(deps.credentials.listFallback(), deadline - now()).catch((error) => {
-        lastError = error
-        return [] as Identity[]
-      })
-      const fallback = await tryList(fallbackList)
-      if (fallback) return fallback
+    const selectedAccount = prefs.get().activeAccount
+    let matchedSelected = false
+    let fallbackList: Identity[] | null = null
+    if (selectedAccount) {
+      fallbackList = await loadFallback()
+      const all = dedupeAccess([...primaryList, ...fallbackList])
+      const matched: Identity[] = []
+      for (const id of all) {
+        if ((await fingerprint(id.access)) === selectedAccount) matched.push(id)
+      }
+      if (matched.length > 0) {
+        matchedSelected = true
+        const selected = await tryList(matched)
+        if (selected) return selected
+      }
     }
 
-    if (!fatal && sawStaleCli && !disposed && now() < deadline - 500) {
-      const refreshedList = await withDeadline(
-        deps.credentials.listFallback({ freshCli: true }),
-        deadline - now(),
-      ).catch(() => [] as Identity[])
-      const refreshed = await tryList(refreshedList)
-      if (refreshed) return refreshed
+    if (!matchedSelected) {
+      const primary = await tryList(primaryList)
+      if (primary) return primary
+
+      if (!fatal && !disposed && now() < deadline - 200) {
+        const fallback = await tryList(fallbackList ?? (await loadFallback()))
+        if (fallback) return fallback
+      }
+
+      if (!fatal && sawStaleCli && !disposed && now() < deadline - 500) {
+        const refreshed = await tryList(await loadFallback(true))
+        if (refreshed) return refreshed
+      }
     }
 
     if (!foundAny) {
@@ -385,7 +434,7 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
   function cardFor(entry: CachedRaw, stale = false): LimitCard {
     const accountId = entry.ok ? entry.accountId ?? lastAccountId : lastAccountId
     return formatCached(entry, {
-      history: history.get().snapshots,
+      history: history.get(accountId).snapshots,
       now: now(),
       stale,
       accountId,
@@ -445,15 +494,47 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
 
   async function setPrefs(input: unknown): Promise<PrefsView> {
     await init()
+    const previousAccount = prefs.get().activeAccount
     const before = JSON.stringify(prefs.get())
     const next = await prefs.set(input)
     if (JSON.stringify(next) !== before) emitPrefsChanged()
+    if (next.activeAccount !== previousAccount) {
+      cache.invalidate()
+      diskCache = null
+      lastAccountId = undefined
+      resetTimer = cancelTimer(resetTimer)
+      await lastGood.clear()
+      emit("changed", { reason: "usage", revision: epoch })
+    }
     return { ...next, autoUpdate }
   }
 
   async function historyView(): Promise<{ snapshots: UsageSnapshot[] }> {
     await init()
-    return { snapshots: history.get().snapshots }
+    const account = lastAccountId || prefs.get().activeAccount || undefined
+    return { snapshots: history.get(account).snapshots }
+  }
+
+  async function accountsView(): Promise<{ accounts: AccountInfo[] }> {
+    await init()
+    const [primary, fallback] = await Promise.all([
+      deps.credentials.listPrimary().catch(() => [] as Identity[]),
+      deps.credentials.listFallback().catch(() => [] as Identity[]),
+    ])
+    const accounts: AccountInfo[] = []
+    const seen = new Set<string>()
+    for (const id of dedupeAccess([...primary, ...fallback])) {
+      const accountId = await fingerprint(id.access)
+      if (!accountId || seen.has(accountId)) continue
+      seen.add(accountId)
+      accounts.push({
+        id: accountId,
+        org: id.org ?? "",
+        email: id.email ?? "",
+        source: id.source,
+      })
+    }
+    return { accounts }
   }
 
   async function updateStatus(input: unknown): Promise<UpdateStatus> {
@@ -507,8 +588,8 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
     const updater = await updateSnapshot()
     const cached = cache.get() ?? diskCache
     const accountId = cached?.accountId ?? lastAccountId
-    const state = history.get()
     const prefsView = await getPrefs()
+    const state = history.get(accountId || prefsView.activeAccount || undefined)
     const resetInMs = cached?.ok ? nextResetDelayMs(cached.rows, now()) ?? undefined : undefined
     return {
       version: updater.currentVersion,
@@ -608,6 +689,7 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
     getPrefs,
     setPrefs,
     history: historyView,
+    accounts: accountsView,
     updateStatus,
     installUpdate,
     setUpdateConfig,

@@ -29,6 +29,10 @@ export const TUI_COPY = {
     toggleAlertReset: (on: boolean) => `Reset alerts: ${on ? "ON" : "OFF"}`,
     toggleAlertTight: (on: boolean) => `Tight pace alerts: ${on ? "ON" : "OFF"}`,
     toggleAlertSpike: (on: boolean) => `Fast-burn spike alerts: ${on ? "ON" : "OFF"}`,
+    toggleAlertBudget: (on: boolean) => `Budget overrun alerts: ${on ? "ON" : "OFF"}`,
+    accountItem: (v: string) => `Account: ${v ? "selected" : "Auto (first active)"}`,
+    accountAuto: "Auto (first active)",
+    accountTitle: "OpenCode Go account",
     quietItem: (on: boolean, start: number, end: number) =>
       `Quiet hours (system notifications): ${on ? `${String(start).padStart(2, "0")}:00–${String(end).padStart(2, "0")}:00` : "OFF"}`,
     quietTitle: "Quiet hours",
@@ -89,6 +93,10 @@ export const TUI_COPY = {
     toggleAlertReset: (on: boolean) => `Уведомления о сбросе: ${on ? "ВКЛ" : "ВЫКЛ"}`,
     toggleAlertTight: (on: boolean) => `Уведомления о риске: ${on ? "ВКЛ" : "ВЫКЛ"}`,
     toggleAlertSpike: (on: boolean) => `Уведомления о всплеске: ${on ? "ВКЛ" : "ВЫКЛ"}`,
+    toggleAlertBudget: (on: boolean) => `Уведомления о перерасходе бюджета: ${on ? "ВКЛ" : "ВЫКЛ"}`,
+    accountItem: (v: string) => `Аккаунт: ${v ? "выбран" : "Авто (первый активный)"}`,
+    accountAuto: "Авто (первый активный)",
+    accountTitle: "Аккаунт OpenCode Go",
     quietItem: (on: boolean, start: number, end: number) =>
       `Тихие часы (системные уведомления): ${on ? `${String(start).padStart(2, "0")}:00–${String(end).padStart(2, "0")}:00` : "ВЫКЛ"}`,
     quietTitle: "Тихие часы",

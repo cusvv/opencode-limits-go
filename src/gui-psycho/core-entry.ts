@@ -15,6 +15,7 @@ export {
   rowWindowKey,
   selectStripRows,
   shouldHideStrip,
+  summarizeHistoryWeek,
   summarizeStatsByProvider,
   tightestRow,
   windowBudget,

@@ -41,24 +41,27 @@ TUI is intentionally one line in the sidebar:
 - **All OpenCode Go windows**: `5h` / `1w` / `1m` percentages, reset timestamps, countdowns, recent deltas (`+X%`), and a risk-ranked tightest window.
 - **Risk verdicts**: each window says whether it will survive until reset, or roughly when it will hit 100%. A 5h window about to reset no longer hides a weekly window that will actually run out first.
 - **Smart pace & 5h sparkline**: combines window-average and snapshot history to flag coding bursts with a warning icon and renders a real 5h+ trend inside the dialog.
-- **Budget to reset**: safe hourly/daily spend, current pace, and projected usage at reset, shown in the dialog, tooltip, TUI detail, and analytics panel.
-- **Analytics panel**: a dedicated session tab with 14-day usage history, reset markers, a 28-day weekday×hour burn heatmap, current budgets, and model spend for today and the last 7 days (history kept up to 40 days).
+- **Budget to reset**: safe hourly/daily spend, current pace, and projected usage at reset, shown in the dialog, tooltip, TUI detail, composer menu, and analytics panel.
+- **Analytics panel**: a dedicated session tab with 14-day usage history, forecast-to-reset indicators, reset markers, a 28-day weekday×hour burn heatmap, a last-7-days peak/reset summary, current budgets, and model spend for today and the last 7 days (history kept up to 40 days); export history to CSV or JSON via the native save dialog.
+- **Composer pill**: optional compact quota indicator above the message composer with a detail popover (enable it as a widget placement).
+- **Multi-account**: lists discovered credentials (OAuth, API keys, env, config, CLI/auth.json) and lets you pick the active one in Settings or TUI; history, alerts, and limits stay separated per account.
+- **Quick access**: `/limits-analytics` command, View menu items (limits, analytics, settings, check updates, copy diagnostics), and an OpenCode Go row in Settings → Plugins.
 - **Model picker integration**: publishes Go usage to the Desktop model picker header and badges OpenCode Go models when the tightest window reaches its warning threshold.
 - **OpenCode Zen & today**: active Console budgets (`$spent / $limit`), today's Go tokens / Zen USD spend, top models, and a **last-7-days** slice.
 - **Reset-aligned cold start**: persists the last valid snapshot for 0 ms startup, refreshes 3 seconds after any window resets, respects `Retry-After` on `429`/`503`, and slows background polling 3× when minimized.
 
 ### Alerts that reach you
-- Threshold toasts (`50%` / `70%` / `80%` / `90%` / `100%`), quota-reset recovery toasts, fast-burn spike alerts, and **"won't survive until reset"** warnings, with **separate thresholds for 5h / 1w / 1m** and per-type toggles.
+- Threshold toasts (`50%` / `70%` / `80%` / `90%` / `100%`), quota-reset recovery toasts, fast-burn spike alerts, **"won't survive until reset"** warnings, and **budget overrun** alerts, with **separate thresholds for 5h / 1w / 1m** and per-type toggles (including budget alerts).
 - **System notifications** when the app is not focused — **off by default**, opt-in, only for 100% quota (max once per 10 minutes), and suppressible during quiet hours. In-app toasts remain separate.
 - Alerts are deduplicated per account/window/reset, persisted in TUI storage across `/reload`, and never fire on stale disk-cache data.
 
 ### Deep customization
-- **Desktop GUI**: pick any combination of placements (bottom, session header, titlebar), titlebar detail modes (full, tightest window, percentages only), window selection, auto-focus, auto-hide below `50%` / `70%` / `80%`, four bar palettes, three densities, indicator styles (`Bar + %`, text, bars), remaining-% mode, reset countdown modes, 24h/12h clocks, per-block dialog toggles, and account identity display (full / masked / hidden).
-- **TUI**: bars, remaining-% mode, window filter, per-window alert thresholds, alert types, quiet hours, fast-burn sensitivity, mute, hide-strip, plain ASCII, language override, account identity display, and persisted alert state.
-- **GUI ↔ TUI sync**: window filters, `% left`, alerts, per-window thresholds, alert types, quiet hours, burn-spike sensitivity, account identity display, and language sync via plugin RPC (or `options` in `opencode.json`).
+- **Desktop GUI**: pick any combination of placements (bottom, session header, titlebar, composer pill; **default: titlebar only**), titlebar detail modes (full, tightest window, percentages only), window selection, auto-focus, auto-hide below `50%` / `70%` / `80%`, four bar palettes, three densities, indicator styles (`Bar + %`, text, bars), remaining-% mode, reset countdown modes, 24h/12h clocks, per-block dialog toggles, account selector, and account identity display (full / masked / hidden).
+- **TUI**: bars, remaining-% mode, window filter, account selector, per-window alert thresholds, alert types (including budget), quiet hours, fast-burn sensitivity, mute, hide-strip, plain ASCII, language override, account identity display, and persisted alert state.
+- **GUI ↔ TUI sync**: window filters, `% left`, alerts, per-window thresholds, alert types, quiet hours, active account, burn-spike sensitivity, account identity display, and language sync via plugin RPC (or `options` in `opencode.json`).
 
 ### Credentials and updates
-- Works with OpenCode Console **OAuth** (`opencode`), saved **API keys** (`opencode-go` / `opencode`), env vars (`OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY`, `OPENCODE_ZEN_API_KEY`), plugin options, `opencode auth export`, and legacy `auth.json`.
+- Works with OpenCode Console **OAuth** (`opencode`), saved **API keys** (`opencode-go` / `opencode`), env vars (`OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY`, `OPENCODE_ZEN_API_KEY`), plugin options, `opencode auth export`, and legacy `auth.json`; multiple discovered credentials can be switched in Settings/TUI without exposing tokens.
 - Tokens never leave the server process — never sent over RPC, never shown in the UI, and redacted from logs.
 - **Git checkouts (`.git`) are never overwritten** by the updater. Manual release folders (zip/tar extract, even under `local-plugins`) self-update from a release that ships `SHA256SUMS`, with a version check, fail-closed archive-listing preflight, an owner-token process lock, size caps, and `package.json` written last. Package-installed plugins update through OpenCode itself: the **Update now** button (or auto-update) calls the server's plugin update endpoint, which installs the package update and reloads the plugin — no CLI needed.
 
@@ -144,7 +147,9 @@ Restart **OpenCode Desktop** and run `/reload` in open TUI sessions.
 | Action | Shortcut / command |
 |---|---|
 | Show limits dialog / popup | `/limits` or `Ctrl+Shift+L` (or click the status strip in Desktop) |
-| Quick settings | `/limits-settings`, gear button in Desktop, or **Settings → OpenCode Go limits** |
+| Open analytics panel | `/limits-analytics` or **View → OpenCode Go analytics** |
+| Quick settings | `/limits-settings`, gear button in Desktop, **View → OpenCode Go limits: settings**, or **Settings → OpenCode Go limits** |
+| Menubar checks | **View → Check OpenCode Go updates / Copy OpenCode Go diagnostics** |
 | Filter TUI sidebar windows | `/limits-windows` |
 
 The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
@@ -154,8 +159,11 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 | Capability | Desktop GUI | TUI |
 |---|---|---|
 | Three windows, pace, budget, sparkline, Zen stats | Yes | Yes (popup) |
-| Analytics panel (history, heatmap, model spend) | Yes (`AddPanel` tab) | No |
+| Analytics panel (history, forecast, export, heatmap, model spend) | Yes (`AddPanel` tab) | No |
 | Model picker usage & Go model badges | Yes | No |
+| Composer pill popover | Yes (placement) | No |
+| Menubar items / Settings > Plugins row | Yes | No |
+| Multi-account selector | Yes | Yes |
 | System notifications | Yes | Yes |
 | Bars / remaining % / window filter | Yes | Yes |
 | Per-window thresholds / alert types / quiet hours / mute | Yes | Yes |
@@ -168,11 +176,11 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 
 | Setting | Default |
 |---|---|
-| Placement (Desktop) | Bottom strip, always visible |
+| Placement (Desktop) | Titlebar only, always visible; composer pill is opt-in |
 | TUI strip | All three windows, text only, visible |
 | Poll interval | 90s (3× slower when Desktop is minimized) |
 | Alert thresholds | 80% and 100% for each window (5h / 1w / 1m) |
-| Alert types / quiet hours | All types on; quiet hours off (22:00–08:00 when enabled) |
+| Alert types / quiet hours | All types on (including budget overrun); quiet hours off (22:00–08:00 when enabled) |
 | System notifications | Off; when enabled, 100% only, max once per 10 min |
 | Account identity | Full; mask or hide in dialog settings (shared with TUI) |
 | Fast-burn spike | +20% in 5–30 min |
@@ -269,8 +277,9 @@ src/
     updater/            Checksum-verified GitHub release check, install, rollback
 
 gui/                    Psychoscript Desktop GUI (loaded from package export ./gui-experimental)
-  plugin.toml           Manifest: id, contract 1.22, entry init.js, capabilities server-rpc
-  init.js               plugin.defineWindow: commands, dialog, settings page, slots
+  plugin.toml           Manifest: id, contract 1.22, entry init.js, app app.js, capabilities server-rpc + workspace-write
+  init.js               plugin.defineWindow: commands, dialog, panel, composer pill, settings page/row, slots
+  app.js                plugin.defineApp: View menubar items bridged to the focused window via shared store
   state.js              RPC pump, shared/GUI prefs, alerts, Zen stats, update checks
   view.js               ui.* builders: strip, limits dialog, settings page
   format.js             GUI formatting helpers

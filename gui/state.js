@@ -9,7 +9,8 @@ const PREFS_STORE = "prefs"
 const ALERTS_STORE = "alerts"
 
 const GUI_DEFAULTS = {
-    placements: ["bottom"],
+    prefsVersion: 2,
+    placements: ["titlebar"],
     titlebarCompact: "full",
     showBars: true,
     showPercent: true,
@@ -48,6 +49,8 @@ const SHARED_KEYS = [
     "alertReset",
     "alertTight",
     "alertSpike",
+    "alertBudget",
+    "activeAccount",
     "quietEnabled",
     "quietStart",
     "quietEnd",
@@ -64,10 +67,10 @@ function clone(value) {
 function normalizePlacements(value) {
     if (typeof value === "string") {
         if (value === "both") return ["bottom", "top"]
-        if (value === "bottom" || value === "top" || value === "titlebar") return [value]
+        if (value === "bottom" || value === "top" || value === "titlebar" || value === "composer") return [value]
         return []
     }
-    if (!Array.isArray(value)) return ["bottom"]
+    if (!Array.isArray(value)) return ["titlebar"]
     /** @type {string[]} */
     const out = []
     for (const item of value) {
@@ -85,7 +88,16 @@ function mergeGuiPrefs(raw) {
             if (raw[key] !== undefined) out[key] = raw[key]
         }
         out.placements = normalizePlacements(raw.placements !== undefined ? raw.placements : raw.placement)
+        // Pre-2.5 installs stored the old default bottom-only placement. Migrate that one case once.
+        if (
+            raw.prefsVersion === undefined &&
+            out.placements.length === 1 &&
+            out.placements[0] === "bottom"
+        ) {
+            out.placements = ["titlebar"]
+        }
     }
+    out.prefsVersion = GUI_DEFAULTS.prefsVersion
     return out
 }
 
@@ -112,6 +124,8 @@ function sanitizeShared(raw) {
             if (typeof value === "number" && Number.isFinite(value)) out[key] = value
         } else if (key === "identityDisplay") {
             if (value === "full" || value === "masked" || value === "hidden") out[key] = value
+        } else if (key === "activeAccount") {
+            if (typeof value === "string") out[key] = value.slice(0, 128)
         } else if (key === "langOverride") {
             if (value === "auto" || value === "en" || value === "ru") out[key] = value
         } else if (typeof value === "boolean") {
@@ -155,9 +169,15 @@ function createAppState(ctx) {
     try {
         pluginAdmin = ctx.GetService("Plugins")
     } catch {}
+    /** @type {any} */
+    let workspace = null
+    try {
+        workspace = ctx.GetService("Workspace")
+    } catch {}
 
     const prefsStore = store.Value(PREFS_STORE, clone(GUI_DEFAULTS))
     const alertStore = store.Value(ALERTS_STORE, core.createAlertState())
+    const menuStore = store.Value("menuAction", null)
     const signal = ctx.CreateSignal()
 
     /** @type {Record<string, any>} */
@@ -174,6 +194,9 @@ function createAppState(ctx) {
     let historyLoading = false
     let historyWanted = false
     let analyticsWanted = false
+    /** @type {any[]} */
+    let accounts = []
+    let accountsLoading = false
     /** @type {any} */
     let updateInfo = null
     let updateBusy = false
@@ -186,6 +209,7 @@ function createAppState(ctx) {
     let zenQueued = false
     let disposed = false
     let hidden = false
+    let focused = true
     let lastFetchAt = 0
     /** @type {number | null} */
     let pollTimer = null
@@ -349,9 +373,12 @@ function createAppState(ctx) {
         return null
     }
 
-    function isAutoHidden() {
+    /** @param {any[]} [rows] */
+    function isAutoHidden(rows) {
         if (!card || !card.ok) return false
-        return core.shouldHideStrip(card.rows, Number(guiPrefs().autoHideBelow) || 0)
+        const target = Array.isArray(rows) ? rows : card.rows
+        if (!target.length) return false
+        return core.shouldHideStrip(target, Number(guiPrefs().autoHideBelow) || 0)
     }
 
     /**
@@ -372,6 +399,7 @@ function createAppState(ctx) {
                 alertReset: shared.alertReset !== false,
                 alertTight: shared.alertTight !== false,
                 alertSpike: shared.alertSpike !== false,
+                alertBudget: shared.alertBudget !== false,
                 quietEnabled: shared.quietEnabled === true,
                 quietStart: Number(shared.quietStart),
                 quietEnd: Number(shared.quietEnd),
@@ -548,6 +576,91 @@ function createAppState(ctx) {
         historyWanted = true
         void loadHistory()
         void loadZenActivity()
+    }
+
+    function openAnalyticsPanel() {
+        analyticsWanted = true
+        historyWanted = true
+        try {
+            layout.OpenPanel("analytics")
+        } catch {}
+        void loadHistory()
+        void loadZenActivity()
+    }
+
+    async function loadAccounts() {
+        if (disposed || accountsLoading) return
+        accountsLoading = true
+        const res = await rpc("accounts", {})
+        accountsLoading = false
+        if (disposed) return
+        if (res.ok && plain(res.data) && Array.isArray(res.data.accounts)) accounts = res.data.accounts
+        bump()
+    }
+
+    /** @param {string} value */
+    async function setActiveAccount(value) {
+        const next = typeof value === "string" ? value : ""
+        if ((shared.activeAccount || "") === next) return
+        await setShared({ activeAccount: next })
+        if (disposed) return
+        await loadAccounts()
+        if (disposed) return
+        await refresh(true)
+        if (historyWanted) await loadHistory()
+    }
+
+    /** @param {"csv" | "json"} format */
+    async function exportHistory(format) {
+        const res = await rpc("history", {})
+        if (disposed) return
+        if (res.ok && plain(res.data) && Array.isArray(res.data.snapshots)) historySnapshots = res.data.snapshots
+        const snapshots = historySnapshots
+        const content = format === "csv" ? fmt.historyExportCsv(snapshots) : fmt.historyExportJson(snapshots, nowIso())
+        const name = `opencode-limits-go-history-${new Date().toISOString().slice(0, 10)}.${format === "csv" ? "csv" : "json"}`
+        if (workspace && typeof workspace.SaveFileAsAsync === "function") {
+            try {
+                const saved = await workspace.SaveFileAsAsync(name, content)
+                if (disposed) return
+                if (saved) {
+                    toast.Show({ variant: "success", title: t("analytics.exported") })
+                    return
+                }
+                return
+            } catch {}
+        }
+        system.CopyText(content)
+        toast.Show({ variant: "success", title: t("analytics.copied") })
+    }
+
+    function nowIso() {
+        return new Date().toISOString()
+    }
+
+    /** @param {any} event */
+    function handleMenuAction(event) {
+        if (!focused || disposed || !event || typeof event.id !== "string") return
+        if (event.id === "limits") {
+            void showLimits(true)
+        } else if (event.id === "analytics") {
+            openAnalyticsPanel()
+        } else if (event.id === "settings") {
+            openSettings()
+        } else if (event.id === "updates") {
+            void checkUpdates(true).then(() => {
+                if (disposed) return
+                const info = updateInfo
+                if (info && info.error) {
+                    toast.Show({ variant: "error", title: t("settings.update.failedToast", { error: info.error }) })
+                } else if (info && info.updateAvailable) {
+                    toast.Show({ variant: "default", title: t("settings.version.available", { current: info.currentVersion, latest: info.latestVersion }) })
+                } else {
+                    toast.Show({ variant: "default", title: t("settings.version.upToDate", { version: (info && info.currentVersion) || "" }) })
+                }
+            })
+        } else if (event.id === "diagnostics") {
+            void copyDiagnostics()
+        }
     }
 
     function consoleUrl() {
@@ -739,6 +852,7 @@ function createAppState(ctx) {
         schedulePoll()
     })
     alertStore.Changed.Connect(() => bump())
+    menuStore.Changed.Connect(handleMenuAction)
     app.LocaleChanged.Connect(() => bump())
     app.VisibilityChanged.Connect((visible) => {
         hidden = !visible
@@ -746,11 +860,14 @@ function createAppState(ctx) {
         if (visible) {
             void refresh(false)
             void pullSharedPrefs()
+            void loadAccounts()
         }
     })
-    ctx.FocusChanged.Connect((focused) => {
+    ctx.FocusChanged.Connect((value) => {
+        focused = value === true
         if (focused) {
             void pullSharedPrefs()
+            void loadAccounts()
             if (Date.now() - lastFetchAt > 30_000) void refresh(false)
         }
     })
@@ -758,6 +875,7 @@ function createAppState(ctx) {
         if (connected) {
             void refresh(false)
             void pullSharedPrefs()
+            void loadAccounts()
         }
     })
     ctx.Disposing.Connect(() => dispose())
@@ -765,6 +883,7 @@ function createAppState(ctx) {
     tickTimer = setInterval(() => bump(), 30_000)
     schedulePoll()
     void pullSharedPrefs()
+    void loadAccounts()
     void refresh(false)
     void checkUpdates(false)
 
@@ -791,7 +910,11 @@ function createAppState(ctx) {
         zenActivity: () => zenActivity,
         historySnapshots: () => historySnapshots,
         historyLoading: () => historyLoading,
+        accounts: () => accounts,
+        setActiveAccount,
+        exportHistory,
         openAnalytics,
+        openAnalyticsPanel,
         updateInfo: () => updateInfo,
         updateBusy: () => updateBusy,
         refresh,

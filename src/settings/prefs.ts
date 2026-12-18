@@ -21,6 +21,8 @@ export type SharedPrefs = {
   alertReset: boolean
   alertTight: boolean
   alertSpike: boolean
+  alertBudget: boolean
+  activeAccount: string
   quietEnabled: boolean
   quietStart: number
   quietEnd: number
@@ -46,6 +48,8 @@ export const SHARED_PREFS_DEFAULTS: SharedPrefs = {
   alertReset: true,
   alertTight: true,
   alertSpike: true,
+  alertBudget: true,
+  activeAccount: "",
   quietEnabled: false,
   quietStart: 22,
   quietEnd: 8,
@@ -103,6 +107,8 @@ export function sanitizeSharedPrefs(raw: unknown): SharedPrefsPatch {
   if (typeof rec.alertReset === "boolean") out.alertReset = rec.alertReset
   if (typeof rec.alertTight === "boolean") out.alertTight = rec.alertTight
   if (typeof rec.alertSpike === "boolean") out.alertSpike = rec.alertSpike
+  if (typeof rec.alertBudget === "boolean") out.alertBudget = rec.alertBudget
+  if (typeof rec.activeAccount === "string") out.activeAccount = rec.activeAccount.trim().slice(0, 128)
   if (typeof rec.quietEnabled === "boolean") out.quietEnabled = rec.quietEnabled
   const quietStart = hourValue(rec.quietStart)
   const quietEnd = hourValue(rec.quietEnd)

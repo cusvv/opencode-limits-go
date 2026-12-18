@@ -78,6 +78,8 @@ const prefsProperties = {
   alertReset: { type: "boolean" },
   alertTight: { type: "boolean" },
   alertSpike: { type: "boolean" },
+  alertBudget: { type: "boolean" },
+  activeAccount: { type: "string" },
   quietEnabled: { type: "boolean" },
   quietStart: { type: "number" },
   quietEnd: { type: "number" },
@@ -101,6 +103,8 @@ const prefsRequired = [
   "alertReset",
   "alertTight",
   "alertSpike",
+  "alertBudget",
+  "activeAccount",
   "quietEnabled",
   "quietStart",
   "quietEnd",
@@ -157,6 +161,31 @@ export const Limits = Rpc.define({
           snapshots: { type: "array", items: snapshotSchema },
         },
         required: ["snapshots"],
+      } as const,
+    },
+    accounts: {
+      input: {
+        type: "object",
+        properties: {},
+      } as const,
+      output: {
+        type: "object",
+        properties: {
+          accounts: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                org: { type: "string" },
+                email: { type: "string" },
+                source: { type: "string" },
+              },
+              required: ["id", "org", "email", "source"],
+            },
+          },
+        },
+        required: ["accounts"],
       } as const,
     },
     updateStatus: {

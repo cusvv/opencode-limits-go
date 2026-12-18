@@ -5,7 +5,7 @@
 const core = require("./core.js")
 
 const CONSOLE_URL = "https://opencode.ai/console"
-const PLACEMENTS = ["bottom", "top", "titlebar"]
+const PLACEMENTS = ["bottom", "top", "titlebar", "composer"]
 const TITLEBAR_MODES = ["full", "tightest", "percent"]
 const STRIP_MODES = ["selected", "tightest"]
 const PALETTES = ["traffic", "mono", "calm", "stealth"]
@@ -93,6 +93,59 @@ function shortDay(ms) {
 /** @param {number} hour */
 function hourLabel(hour) {
     return `${String(hour).padStart(2, "0")}:00`
+}
+
+/**
+ * @param {any[]} snapshots
+ */
+function historyExportCsv(snapshots) {
+    const lines = ["timestamp,at,rolling,weekly,monthly,resets_rolling,resets_weekly,resets_monthly"]
+    for (const snap of Array.isArray(snapshots) ? snapshots : []) {
+        if (!snap || typeof snap.at !== "number") continue
+        const resets = snap.resets && typeof snap.resets === "object" ? snap.resets : {}
+        const row = [
+            new Date(snap.at).toISOString(),
+            snap.at,
+            snap.rolling ?? "",
+            snap.weekly ?? "",
+            snap.monthly ?? "",
+            resets.rolling ?? "",
+            resets.weekly ?? "",
+            resets.monthly ?? "",
+        ]
+        lines.push(row.join(","))
+    }
+    return lines.join("\n") + "\n"
+}
+
+/**
+ * @param {any[]} snapshots
+ * @param {string} exportedAt
+ */
+function historyExportJson(snapshots, exportedAt) {
+    const list = Array.isArray(snapshots) ? snapshots : []
+    const summary = core.summarizeHistoryWeek(list, Date.parse(exportedAt) || Date.now())
+    return JSON.stringify({ exportedAt, summary, snapshots: list }, null, 2) + "\n"
+}
+
+/**
+ * @param {any} account
+ * @param {any} shared
+ * @param {(key: string, args?: Record<string, any>) => string} t
+ * @param {string} lang
+ */
+function accountLabel(account, shared, t, lang) {
+    if (!account || typeof account !== "object") return ""
+    const mode = shared && shared.identityDisplay ? shared.identityDisplay : "full"
+    const identity = core.identityText(
+        typeof account.org === "string" ? account.org : "",
+        typeof account.email === "string" ? account.email : "",
+        mode,
+        t("limits.identityHidden"),
+    )
+    const source = core.sourceLabel(typeof account.source === "string" ? account.source : "", lang)
+    const parts = [identity, source].filter(Boolean)
+    return parts.join(" · ") || String(account.id || "").slice(0, 8)
 }
 
 /**
@@ -312,7 +365,7 @@ function settingsEntries(t) {
             id: "opencode-limits-go-placement",
             title: t("settings.placement.title"),
             description: t("settings.placement.description"),
-            keywords: "position bottom top header titlebar window",
+            keywords: "position bottom top header titlebar window composer pill",
         },
         {
             id: "opencode-limits-go-titlebarcompact",
@@ -405,6 +458,12 @@ function settingsEntries(t) {
             keywords: "account email identity privacy mask hide redact",
         },
         {
+            id: "opencode-limits-go-account",
+            title: t("settings.account.title"),
+            description: t("settings.account.description"),
+            keywords: "account switch multi account credentials",
+        },
+        {
             id: "opencode-limits-go-dialogpace",
             title: t("settings.dialogPace.title"),
             description: t("settings.dialogPace.description"),
@@ -489,6 +548,12 @@ function settingsEntries(t) {
             keywords: "alert spike fast burn toast",
         },
         {
+            id: "opencode-limits-go-alertbudget",
+            title: t("settings.alertBudget.title"),
+            description: t("settings.alertBudget.description"),
+            keywords: "alert budget overrun pace reset toast",
+        },
+        {
             id: "opencode-limits-go-quiet",
             title: t("settings.quiet.title"),
             description: t("settings.quiet.description"),
@@ -566,6 +631,9 @@ module.exports = {
     hourLabel,
     modelPickerUsage,
     modelPickerBadge,
+    historyExportCsv,
+    historyExportJson,
+    accountLabel,
     resetLine,
     dialogDescription,
     stripTooltip,

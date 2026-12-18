@@ -14,6 +14,8 @@ export const SHARED_PREF_KEYS = [
   "alertReset",
   "alertTight",
   "alertSpike",
+  "alertBudget",
+  "activeAccount",
   "quietEnabled",
   "quietStart",
   "quietEnd",
@@ -40,6 +42,8 @@ export type SharedPrefHandlers = {
   alertReset?: (value: boolean) => void
   alertTight?: (value: boolean) => void
   alertSpike?: (value: boolean) => void
+  alertBudget?: (value: boolean) => void
+  activeAccount?: (value: string) => void
   quietEnabled?: (value: boolean) => void
   quietStart?: (value: number) => void
   quietEnd?: (value: number) => void
@@ -88,6 +92,8 @@ export function applySharedPrefs(shared: Record<string, unknown> | null | undefi
   if (typeof shared.alertReset === "boolean") handlers.alertReset?.(shared.alertReset)
   if (typeof shared.alertTight === "boolean") handlers.alertTight?.(shared.alertTight)
   if (typeof shared.alertSpike === "boolean") handlers.alertSpike?.(shared.alertSpike)
+  if (typeof shared.alertBudget === "boolean") handlers.alertBudget?.(shared.alertBudget)
+  if (typeof shared.activeAccount === "string") handlers.activeAccount?.(shared.activeAccount)
   if (typeof shared.quietEnabled === "boolean") handlers.quietEnabled?.(shared.quietEnabled)
   if (typeof shared.quietStart === "number") handlers.quietStart?.(shared.quietStart)
   if (typeof shared.quietEnd === "number") handlers.quietEnd?.(shared.quietEnd)

@@ -27,6 +27,7 @@ export const MESSAGE_KEYS = [
   "alert.pendingSuffix",
   "alert.reset",
   "alert.burnSpike",
+  "alert.budget",
   "verdict.exhausted",
   "verdict.tight",
   "verdict.fits",

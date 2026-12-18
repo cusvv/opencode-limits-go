@@ -158,6 +158,10 @@ test("success card, prefs, diagnostics, update status, and install result confor
   assertConforms("history", Limits.methods.history.output, history)
   assert.ok(Array.isArray(history.snapshots))
 
+  const accounts = await service.accounts()
+  assertConforms("accounts", Limits.methods.accounts.output, accounts)
+  assert.ok(Array.isArray(accounts.accounts))
+
   const diagnostics = await service.diagnostics()
   assertConforms("diagnostics", Limits.methods.diagnostics.output, diagnostics)
 

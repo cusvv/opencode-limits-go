@@ -236,6 +236,36 @@ test("per-window thresholds, alert type toggles, and quiet hours gate notificati
   assert.equal(daytime.notifications[0]?.attention, true)
 })
 
+test("budget overrun alerts once per window reset and can be disabled", () => {
+  const resetAt = NOW + 2 * 3_600_000
+  const overRow: LimitRow = {
+    key: "rolling",
+    label: "5h",
+    used: 80,
+    status: "ok",
+    resetsAt: "",
+    resetsAtMs: resetAt,
+    resetsIn: "2h",
+  }
+  const first = reduceAlerts(createAlertState(), card([overRow]), prefs(), NOW)
+  const budgetAlerts = first.notifications.filter((n) => n.kind === "budget")
+  assert.equal(budgetAlerts.length, 1)
+  assert.match(budgetAlerts[0]?.text ?? "", /Budget \(5h\): over safe pace/)
+  assert.equal(first.state.budget.rolling, String(resetAt))
+  const repeat = reduceAlerts(first.state, card([overRow]), prefs(), NOW + MINUTE)
+  assert.deepEqual(
+    repeat.notifications.filter((n) => n.kind === "budget"),
+    [],
+  )
+
+  const disabled = reduceAlerts(createAlertState(), card([overRow]), prefs({ alertBudget: false }), NOW)
+  assert.deepEqual(
+    disabled.notifications.filter((n) => n.kind === "budget"),
+    [],
+  )
+  assert.equal(disabled.state.budget.rolling, String(resetAt))
+})
+
 test("createAlertState tolerates old or malformed stored values", () => {
   const restored = createAlertState({
     notified: { rolling: 100, bad: Number.NaN },

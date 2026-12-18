@@ -11,6 +11,7 @@ const ACCOUNT_ID_HEX_CHARS = 32
 export type HistoryState = {
   account: string
   snapshots: UsageSnapshot[]
+  accounts: Record<string, UsageSnapshot[]>
 }
 
 export function isValidRow(raw: unknown): raw is LimitRow {
@@ -104,43 +105,67 @@ export type AccountIdentity = {
 
 export type HistoryStore = {
   load(): Promise<HistoryState>
-  get(): HistoryState
+  get(account?: string): HistoryState
   save(account: string, snapshots: UsageSnapshot[]): Promise<void>
   clear(): Promise<void>
 }
 
+function sanitizeAccountMap(raw: unknown): Record<string, UsageSnapshot[]> {
+  const out: Record<string, UsageSnapshot[]> = {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out
+  for (const [account, snapshots] of Object.entries(raw as Record<string, unknown>)) {
+    if (!account || !Array.isArray(snapshots)) continue
+    out[account] = sanitizeSnapshots(snapshots)
+  }
+  return out
+}
+
 export function createHistoryStore(deps: { storage: StorageLike }): HistoryStore {
   const { storage } = deps
-  let state: HistoryState = { account: "", snapshots: [] }
+  let state: HistoryState = { account: "", snapshots: [], accounts: {} }
 
   async function load(): Promise<HistoryState> {
     const raw = await readStorage(storage, HISTORY_KEY)
     let account = ""
-    let snapshots: UsageSnapshot[] = []
+    const accounts: Record<string, UsageSnapshot[]> = {}
     if (Array.isArray(raw)) {
       // Legacy layout: a bare snapshot list with no account tag.
-      snapshots = sanitizeSnapshots(raw)
+      accounts[""] = sanitizeSnapshots(raw)
     } else if (raw && typeof raw === "object") {
-      const rec = raw as { account?: unknown; snapshots?: unknown }
+      const rec = raw as { account?: unknown; snapshots?: unknown; accounts?: unknown }
       if (typeof rec.account === "string") account = rec.account
-      snapshots = sanitizeSnapshots(rec.snapshots)
+      Object.assign(accounts, sanitizeAccountMap(rec.accounts))
+      const snapshots = sanitizeSnapshots(rec.snapshots)
+      if (account) {
+        if (!accounts[account] && snapshots.length > 0) accounts[account] = snapshots
+        else if (!accounts[account]) accounts[account] = []
+      } else if (snapshots.length > 0 && !accounts[""]) {
+        accounts[""] = snapshots
+      }
     }
-    state = { account, snapshots }
+    state = { account, snapshots: account ? accounts[account] ?? [] : accounts[""] ?? [], accounts }
+    if (!account && Object.keys(accounts).length === 1) {
+      state.account = Object.keys(accounts)[0]!
+      state.snapshots = accounts[state.account] ?? []
+    }
     return state
   }
 
-  function get(): HistoryState {
-    return state
+  function get(account?: string): HistoryState {
+    const id = account === undefined ? state.account : account
+    return { account: id, snapshots: state.accounts[id] ?? [], accounts: state.accounts }
   }
 
   async function save(account: string, snapshots: UsageSnapshot[]): Promise<void> {
-    state = { account, snapshots }
-    await writeStorage(storage, HISTORY_KEY, { account, snapshots })
+    const id = account || ""
+    const accounts = { ...state.accounts, [id]: snapshots }
+    state = { account: id, snapshots, accounts }
+    await writeStorage(storage, HISTORY_KEY, { account: id, snapshots, accounts })
   }
 
   async function clear(): Promise<void> {
-    state = { account: "", snapshots: [] }
-    await clearStorage(storage, HISTORY_KEY, { account: "", snapshots: [] })
+    state = { account: "", snapshots: [], accounts: {} }
+    await clearStorage(storage, HISTORY_KEY, { account: "", snapshots: [], accounts: {} })
   }
 
   return { load, get, save, clear }

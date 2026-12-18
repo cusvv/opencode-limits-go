@@ -30,6 +30,7 @@ export const ru: Messages = {
   "alert.pendingSuffix": ", сброс: {{text}}",
   "alert.reset": "Лимит {{label}} сброшен — сейчас {{used}}%",
   "alert.burnSpike": "Быстрый расход {{label}}: +{{delta}}% за {{span}}",
+  "alert.budget": "Бюджет ({{label}}): перерасход темпа на {{over}}%, прогноз {{projected}}% к сбросу",
   "verdict.exhausted": "{{label}}: лимит исчерпан, сброс через {{span}}",
   "verdict.tight": "{{label}}: ~{{timeToFull}} до 100%, сброс через {{remaining}}",
   "verdict.fits": "{{label}}: доживёт до сброса (~{{projected}}% к сбросу)",

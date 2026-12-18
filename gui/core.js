@@ -52,6 +52,7 @@ __export(core_entry_exports, {
   shouldHideStrip: () => shouldHideStrip,
   sourceLabel: () => sourceLabel,
   span: () => span,
+  summarizeHistoryWeek: () => summarizeHistoryWeek,
   summarizeStatsByProvider: () => summarizeStatsByProvider,
   tightestRow: () => tightestRow,
   windowBudget: () => windowBudget,
@@ -494,6 +495,17 @@ function buildDailyHistory(snapshots, days = 14, now = Date.now()) {
   }
   return out;
 }
+function summarizeHistoryWeek(snapshots, now = Date.now()) {
+  const days = buildDailyHistory(snapshots, 7, now);
+  const resets = detectUsageResets(snapshots).filter((event) => event.at >= now - 7 * DAY_MS2 && event.at <= now);
+  return {
+    days: days.length,
+    peakRolling: days.reduce((max, day) => Math.max(max, day.rolling), 0),
+    peakWeekly: days.reduce((max, day) => Math.max(max, day.weekly), 0),
+    peakMonthly: days.reduce((max, day) => Math.max(max, day.monthly), 0),
+    resets: resets.length
+  };
+}
 function buildUsageHeatmap(snapshots, now = Date.now(), days = 28) {
   const span2 = Math.min(40, Math.max(1, Math.trunc(days)));
   const cutoff = now - span2 * DAY_MS2;
@@ -609,6 +621,7 @@ var en = {
   "alert.pendingSuffix": ", resets: {{text}}",
   "alert.reset": "{{label}} limit reset \u2014 now at {{used}}%",
   "alert.burnSpike": "Fast burn on {{label}}: +{{delta}}% in {{span}}",
+  "alert.budget": "Budget ({{label}}): over safe pace by {{over}}%, projected {{projected}}% by reset",
   "verdict.exhausted": "{{label}}: limit reached, resets in {{span}}",
   "verdict.tight": "{{label}}: ~{{timeToFull}} to 100%, resets in {{remaining}}",
   "verdict.fits": "{{label}}: holds until reset (~{{projected}}% by reset)",
@@ -680,6 +693,7 @@ var ru = {
   "alert.pendingSuffix": ", \u0441\u0431\u0440\u043E\u0441: {{text}}",
   "alert.reset": "\u041B\u0438\u043C\u0438\u0442 {{label}} \u0441\u0431\u0440\u043E\u0448\u0435\u043D \u2014 \u0441\u0435\u0439\u0447\u0430\u0441 {{used}}%",
   "alert.burnSpike": "\u0411\u044B\u0441\u0442\u0440\u044B\u0439 \u0440\u0430\u0441\u0445\u043E\u0434 {{label}}: +{{delta}}% \u0437\u0430 {{span}}",
+  "alert.budget": "\u0411\u044E\u0434\u0436\u0435\u0442 ({{label}}): \u043F\u0435\u0440\u0435\u0440\u0430\u0441\u0445\u043E\u0434 \u0442\u0435\u043C\u043F\u0430 \u043D\u0430 {{over}}%, \u043F\u0440\u043E\u0433\u043D\u043E\u0437 {{projected}}% \u043A \u0441\u0431\u0440\u043E\u0441\u0443",
   "verdict.exhausted": "{{label}}: \u043B\u0438\u043C\u0438\u0442 \u0438\u0441\u0447\u0435\u0440\u043F\u0430\u043D, \u0441\u0431\u0440\u043E\u0441 \u0447\u0435\u0440\u0435\u0437 {{span}}",
   "verdict.tight": "{{label}}: ~{{timeToFull}} \u0434\u043E 100%, \u0441\u0431\u0440\u043E\u0441 \u0447\u0435\u0440\u0435\u0437 {{remaining}}",
   "verdict.fits": "{{label}}: \u0434\u043E\u0436\u0438\u0432\u0451\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430 (~{{projected}}% \u043A \u0441\u0431\u0440\u043E\u0441\u0443)",
@@ -929,6 +943,13 @@ function burnSpikeMessage(spike, lang = "en") {
     span: span(spike.spanMs, lang)
   });
 }
+function budgetAlertMessage(budget, lang = "en") {
+  return message(lang, "alert.budget", {
+    label: windowLabelForKey(budget.key, lang),
+    over: budget.overByPct,
+    projected: budget.projectedPct
+  });
+}
 function windowVerdictText(verdict, lang = "en") {
   const label = windowLabelForKey(verdict.labelKey, lang);
   if (verdict.kind === "exhausted") {
@@ -1016,12 +1037,19 @@ function createAlertState(initial = {}) {
       if (typeof value === "string") risk[key] = value;
     }
   }
+  const budget = {};
+  if (initial.budget && typeof initial.budget === "object") {
+    for (const [key, value] of Object.entries(initial.budget)) {
+      if (typeof value === "string") budget[key] = value;
+    }
+  }
   const exhausted = Array.isArray(initial.exhausted) ? initial.exhausted.filter((key) => typeof key === "string") : [];
   const state = {
     account: typeof initial.account === "string" ? initial.account : "",
     notified,
     exhausted,
     risk,
+    budget,
     spikeAt: isFiniteNumber(initial.spikeAt) ? initial.spikeAt : 0
   };
   if (isFiniteNumber(initial.systemAt)) state.systemAt = initial.systemAt;
@@ -1034,6 +1062,7 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
   const notified = new Map(changedAccount ? [] : Object.entries(state.notified));
   const exhausted = new Set(changedAccount ? [] : state.exhausted);
   const risk = changedAccount ? {} : { ...state.risk };
+  const budget = changedAccount ? {} : { ...state.budget };
   let spikeAt = changedAccount ? 0 : state.spikeAt;
   let systemAt = changedAccount ? void 0 : state.systemAt;
   const notifications = [];
@@ -1045,6 +1074,7 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
   const alertReset = prefs.alertReset !== false;
   const alertTight = prefs.alertTight !== false;
   const alertSpike = prefs.alertSpike !== false;
+  const alertBudget = prefs.alertBudget !== false;
   const quiet = prefs.quietEnabled === true && inQuietHours(now, prefs.quietStart ?? 22, prefs.quietEnd ?? 8);
   for (const row of newAlerts(card.rows, notified, prefs.warnThreshold, thresholds)) {
     if (!alertThreshold) continue;
@@ -1096,11 +1126,27 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
       }
     }
   }
+  for (const row of card.rows) {
+    const summary = windowBudget(row, now, card.snapshots);
+    if (!summary || summary.status !== "over") continue;
+    const id = row.key ?? row.label;
+    const signature = String(row.resetsAtMs ?? 0);
+    if (budget[id] === signature) continue;
+    budget[id] = signature;
+    if (!alertBudget) continue;
+    notifications.push({
+      kind: "budget",
+      variant: "warning",
+      text: budgetAlertMessage(summary, prefs.lang),
+      attention: false
+    });
+  }
   const next = {
     account,
     notified: Object.fromEntries(notified),
     exhausted: [...exhausted],
     risk,
+    budget,
     spikeAt
   };
   if (systemAt !== void 0) next.systemAt = systemAt;
@@ -1111,7 +1157,12 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
 var GUI_I18N = {
   en: {
     "command.limits": "OpenCode Go limits",
+    "command.analytics": "OpenCode Go analytics",
     "command.settings": "OpenCode Go limits: settings",
+    "menubar.checkUpdates": "Check OpenCode Go updates",
+    "menubar.copyDiagnostics": "Copy OpenCode Go diagnostics",
+    "menubar.checking": "Checking OpenCode Go updates\u2026",
+    "limits.open": "Open",
     "limits.close": "Close",
     "limits.refresh": "Refresh",
     "limits.retry": "Retry",
@@ -1156,6 +1207,15 @@ var GUI_I18N = {
     "analytics.loading": "Loading history\u2026",
     "analytics.empty": "History builds up as the plugin refreshes. Check back after a few polls.",
     "analytics.budgetTitle": "Budget to reset",
+    "analytics.exportCsv": "Export CSV",
+    "analytics.exportJson": "Export JSON",
+    "analytics.exported": "History exported",
+    "analytics.copied": "History copied to clipboard",
+    "analytics.forecast": "Forecast to reset: {{value}}",
+    "analytics.forecastValue": "{{label}} {{pct}}%",
+    "analytics.forecastHint": "\u2192 forecast",
+    "analytics.weekSummaryTitle": "Last 7 days",
+    "analytics.weekSummary": "Peak usage \u2014 5h {{r}}% \xB7 1w {{w}}% \xB7 1m {{m}}% \xB7 resets {{resets}}",
     "analytics.historyTitle": "Usage history (last 14 days)",
     "analytics.scaleHint": "scale 0\u2013100%",
     "analytics.resetMarkers": "Reset markers:",
@@ -1178,6 +1238,7 @@ var GUI_I18N = {
     "analytics.weekday.6": "Sun",
     "settings.title": "OpenCode Go limits",
     "settings.description": "Customize the strip, dialog, alerts, language, and updates",
+    "setting.plugins.description": "Quota summary and quick open",
     "settings.section.strip": "Status strip",
     "settings.section.dialog": "Limits dialog",
     "settings.section.notifications": "Notifications",
@@ -1188,6 +1249,7 @@ var GUI_I18N = {
     "settings.placement.bottom": "Bottom bar",
     "settings.placement.top": "Session header",
     "settings.placement.titlebar": "Titlebar",
+    "settings.placement.composer": "Composer pill",
     "settings.placement.none": "Hidden (command only)",
     "settings.titlebarCompact.title": "Titlebar detail",
     "settings.titlebarCompact.description": "What to show when the widget is in the window titlebar",
@@ -1257,6 +1319,9 @@ var GUI_I18N = {
     "settings.identity.full": "Full",
     "settings.identity.masked": "Mask email local part (d******)",
     "settings.identity.hidden": "Hide account",
+    "settings.account.title": "Account",
+    "settings.account.description": "Choose which credential to display (shared with TUI)",
+    "settings.account.auto": "Auto (first active)",
     "settings.dialogPace.title": "Show pace summary banner",
     "settings.dialogPace.description": "Display projected usage & time-to-full card",
     "settings.dialogBudget.title": "Show budget to reset",
@@ -1281,6 +1346,8 @@ var GUI_I18N = {
     "settings.alertTight.description": "Toast when current pace will not last until reset",
     "settings.alertSpike.title": "Fast-burn alerts",
     "settings.alertSpike.description": "Toast when 5h usage jumps quickly",
+    "settings.alertBudget.title": "Budget overrun alerts",
+    "settings.alertBudget.description": "Toast when spending pace exceeds the safe budget to reset",
     "settings.thresholdRolling.title": "5h warning threshold",
     "settings.thresholdRolling.description": "Toast threshold & yellow bar highlight for the 5h window (shared with TUI)",
     "settings.thresholdWeekly.title": "1w warning threshold",
@@ -1346,7 +1413,12 @@ var GUI_I18N = {
   },
   ru: {
     "command.limits": "\u041B\u0438\u043C\u0438\u0442\u044B OpenCode Go",
+    "command.analytics": "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430 OpenCode Go",
     "command.settings": "\u041B\u0438\u043C\u0438\u0442\u044B OpenCode Go: \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438",
+    "menubar.checkUpdates": "\u041F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u044F OpenCode Go",
+    "menubar.copyDiagnostics": "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0434\u0438\u0430\u0433\u043D\u043E\u0441\u0442\u0438\u043A\u0443 OpenCode Go",
+    "menubar.checking": "\u041F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0439 OpenCode Go\u2026",
+    "limits.open": "\u041E\u0442\u043A\u0440\u044B\u0442\u044C",
     "limits.close": "\u0417\u0430\u043A\u0440\u044B\u0442\u044C",
     "limits.refresh": "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C",
     "limits.retry": "\u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C",
@@ -1391,6 +1463,15 @@ var GUI_I18N = {
     "analytics.loading": "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 \u0438\u0441\u0442\u043E\u0440\u0438\u0438\u2026",
     "analytics.empty": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F \u043D\u0430\u043A\u0430\u043F\u043B\u0438\u0432\u0430\u0435\u0442\u0441\u044F \u043F\u043E \u043C\u0435\u0440\u0435 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0439 \u043F\u043B\u0430\u0433\u0438\u043D\u0430. \u0417\u0430\u0433\u043B\u044F\u043D\u0438\u0442\u0435 \u043F\u043E\u0441\u043B\u0435 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u0438\u0445 \u043E\u043F\u0440\u043E\u0441\u043E\u0432.",
     "analytics.budgetTitle": "\u0411\u044E\u0434\u0436\u0435\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
+    "analytics.exportCsv": "\u042D\u043A\u0441\u043F\u043E\u0440\u0442 CSV",
+    "analytics.exportJson": "\u042D\u043A\u0441\u043F\u043E\u0440\u0442 JSON",
+    "analytics.exported": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F \u044D\u043A\u0441\u043F\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u0430",
+    "analytics.copied": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u0430 \u0432 \u0431\u0443\u0444\u0435\u0440",
+    "analytics.forecast": "\u041F\u0440\u043E\u0433\u043D\u043E\u0437 \u043A \u0441\u0431\u0440\u043E\u0441\u0443: {{value}}",
+    "analytics.forecastValue": "{{label}} {{pct}}%",
+    "analytics.forecastHint": "\u2192 \u043F\u0440\u043E\u0433\u043D\u043E\u0437",
+    "analytics.weekSummaryTitle": "7 \u0434\u043D\u0435\u0439",
+    "analytics.weekSummary": "\u041F\u0438\u043A\u0438 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 \u2014 5\u0447 {{r}}% \xB7 1\u043D\u0435\u0434 {{w}}% \xB7 1\u043C\u0435\u0441 {{m}}% \xB7 \u0441\u0431\u0440\u043E\u0441\u043E\u0432 {{resets}}",
     "analytics.historyTitle": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F \u0440\u0430\u0441\u0445\u043E\u0434\u0430 (14 \u0434\u043D\u0435\u0439)",
     "analytics.scaleHint": "\u0448\u043A\u0430\u043B\u0430 0\u2013100%",
     "analytics.resetMarkers": "\u041E\u0442\u043C\u0435\u0442\u043A\u0438 \u0441\u0431\u0440\u043E\u0441\u043E\u0432:",
@@ -1413,6 +1494,7 @@ var GUI_I18N = {
     "analytics.weekday.6": "\u0412\u0441",
     "settings.title": "\u041B\u0438\u043C\u0438\u0442\u044B OpenCode Go",
     "settings.description": "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u043F\u043E\u043B\u043E\u0441\u043A\u0438, \u0434\u0438\u0430\u043B\u043E\u0433\u0430, \u0443\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u0439, \u044F\u0437\u044B\u043A\u0430 \u0438 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0439",
+    "setting.plugins.description": "\u0421\u0432\u043E\u0434\u043A\u0430 \u043A\u0432\u043E\u0442\u044B \u0438 \u0431\u044B\u0441\u0442\u0440\u044B\u0439 \u0434\u043E\u0441\u0442\u0443\u043F",
     "settings.section.strip": "\u041F\u043E\u043B\u043E\u0441\u043A\u0430 \u0441\u0442\u0430\u0442\u0443\u0441\u0430",
     "settings.section.dialog": "\u0414\u0438\u0430\u043B\u043E\u0433 \u043B\u0438\u043C\u0438\u0442\u043E\u0432",
     "settings.section.notifications": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F",
@@ -1423,6 +1505,7 @@ var GUI_I18N = {
     "settings.placement.bottom": "\u0421\u043D\u0438\u0437\u0443",
     "settings.placement.top": "\u0428\u0430\u043F\u043A\u0430 \u0441\u0435\u0441\u0441\u0438\u0438",
     "settings.placement.titlebar": "\u0422\u0438\u0442\u043B\u0431\u0430\u0440",
+    "settings.placement.composer": "\u041F\u0438\u043B\u044E\u043B\u044F \u0443 \u043A\u043E\u043C\u043F\u043E\u0437\u0435\u0440\u0430",
     "settings.placement.none": "\u0421\u043A\u0440\u044B\u0442\u043E (\u0442\u043E\u043B\u044C\u043A\u043E /limits)",
     "settings.titlebarCompact.title": "\u0414\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044F \u0432 \u0442\u0438\u0442\u043B\u0431\u0430\u0440\u0435",
     "settings.titlebarCompact.description": "\u0427\u0442\u043E \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C, \u043A\u043E\u0433\u0434\u0430 \u0432\u0438\u0434\u0436\u0435\u0442 \u043D\u0430\u0445\u043E\u0434\u0438\u0442\u0441\u044F \u0432 \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0435 \u043E\u043A\u043D\u0430",
@@ -1492,6 +1575,9 @@ var GUI_I18N = {
     "settings.identity.full": "\u041F\u043E\u043B\u043D\u043E\u0441\u0442\u044C\u044E",
     "settings.identity.masked": "\u041C\u0430\u0441\u043A\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043F\u043E\u0447\u0442\u0443 (d******)",
     "settings.identity.hidden": "\u0421\u043A\u0440\u044B\u0442\u044C \u0430\u043A\u043A\u0430\u0443\u043D\u0442",
+    "settings.account.title": "\u0410\u043A\u043A\u0430\u0443\u043D\u0442",
+    "settings.account.description": "\u041A\u0430\u043A\u043E\u0439 \u0438\u0437 \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u044B\u0445 \u043A\u043B\u044E\u0447\u0435\u0439 \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C (\u043E\u0431\u0449\u0435\u0435 \u0441 TUI)",
+    "settings.account.auto": "\u0410\u0432\u0442\u043E (\u043F\u0435\u0440\u0432\u044B\u0439 \u0430\u043A\u0442\u0438\u0432\u043D\u044B\u0439)",
     "settings.dialogPace.title": "\u0411\u043B\u043E\u043A \u043E\u0446\u0435\u043D\u043A\u0438 \u0442\u0435\u043C\u043F\u0430",
     "settings.dialogPace.description": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u043F\u0440\u043E\u0433\u043D\u043E\u0437 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 \u0438 \u0437\u0430\u043F\u0430\u0441 \u043F\u043E \u0432\u0440\u0435\u043C\u0435\u043D\u0438",
     "settings.dialogBudget.title": "\u0411\u044E\u0434\u0436\u0435\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
@@ -1516,6 +1602,8 @@ var GUI_I18N = {
     "settings.alertTight.description": "\u0422\u043E\u0441\u0442, \u043A\u043E\u0433\u0434\u0430 \u0442\u0435\u043A\u0443\u0449\u0435\u0433\u043E \u0442\u0435\u043C\u043F\u0430 \u043D\u0435 \u0445\u0432\u0430\u0442\u0438\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
     "settings.alertSpike.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u0432\u0441\u043F\u043B\u0435\u0441\u043A\u0435",
     "settings.alertSpike.description": "\u0422\u043E\u0441\u0442 \u043F\u0440\u0438 \u0431\u044B\u0441\u0442\u0440\u043E\u043C \u0441\u043A\u0430\u0447\u043A\u0435 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 5\u0447",
+    "settings.alertBudget.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u043F\u0435\u0440\u0435\u0440\u0430\u0441\u0445\u043E\u0434\u0435 \u0431\u044E\u0434\u0436\u0435\u0442\u0430",
+    "settings.alertBudget.description": "\u0422\u043E\u0441\u0442, \u043A\u043E\u0433\u0434\u0430 \u0442\u0435\u043C\u043F \u0440\u0430\u0441\u0445\u043E\u0434\u0430 \u0432\u044B\u0448\u0435 \u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D\u043E\u0433\u043E \u0431\u044E\u0434\u0436\u0435\u0442\u0430 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
     "settings.thresholdRolling.title": "\u041F\u043E\u0440\u043E\u0433 5\u0447",
     "settings.thresholdRolling.description": "\u041F\u043E\u0440\u043E\u0433 \u0442\u043E\u0441\u0442\u0430 \u0438 \u0436\u0451\u043B\u0442\u043E\u0439 \u043F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0438 \u0434\u043B\u044F \u043E\u043A\u043D\u0430 5\u0447 (\u043E\u0431\u0449\u0435\u0435 \u0441 TUI)",
     "settings.thresholdWeekly.title": "\u041F\u043E\u0440\u043E\u0433 1\u043D\u0435\u0434",
@@ -1598,6 +1686,8 @@ var SHARED_PREFS_DEFAULTS = {
   alertReset: true,
   alertTight: true,
   alertSpike: true,
+  alertBudget: true,
+  activeAccount: "",
   quietEnabled: false,
   quietStart: 22,
   quietEnd: 8,

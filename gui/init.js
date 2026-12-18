@@ -22,6 +22,14 @@ module.exports = plugin.defineWindow((ctx) => {
     })
 
     ctx.AddCommand({
+        id: "analytics",
+        title: state.t("command.analytics"),
+        group: "OpenCode Go",
+        slash: { name: "limits-analytics" },
+        run: () => state.openAnalyticsPanel(),
+    })
+
+    ctx.AddCommand({
         id: "settings",
         title: state.t("command.settings"),
         group: "OpenCode Go",
@@ -82,6 +90,21 @@ module.exports = plugin.defineWindow((ctx) => {
         at: "titlebar.end",
         order: 30,
         render: (view, props) => views.renderStripSlot(view, "titlebar", props),
+    })
+
+    ctx.AddComposerPill({
+        id: "limits",
+        order: 10,
+        show: () => views.composerPillView(),
+        renderMenu: (view, props) => views.renderComposerMenu(view, props),
+    })
+
+    ctx.AddSetting({
+        id: "opencode-limits-go",
+        title: state.t("settings.title"),
+        description: state.t("setting.plugins.description"),
+        keywords: "opencode go limits quota usage open analytics",
+        render: (view) => views.renderPluginSetting(view),
     })
 
     const models = ctx.GetService("Models")

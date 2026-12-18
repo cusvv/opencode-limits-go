@@ -30,6 +30,7 @@ export const en: Messages = {
   "alert.pendingSuffix": ", resets: {{text}}",
   "alert.reset": "{{label}} limit reset — now at {{used}}%",
   "alert.burnSpike": "Fast burn on {{label}}: +{{delta}}% in {{span}}",
+  "alert.budget": "Budget ({{label}}): over safe pace by {{over}}%, projected {{projected}}% by reset",
   "verdict.exhausted": "{{label}}: limit reached, resets in {{span}}",
   "verdict.tight": "{{label}}: ~{{timeToFull}} to 100%, resets in {{remaining}}",
   "verdict.fits": "{{label}}: holds until reset (~{{projected}}% by reset)",

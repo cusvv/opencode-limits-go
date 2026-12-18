@@ -23,6 +23,14 @@ export type UsageHeatmap = {
   total: number
 }
 
+export type WeekSummary = {
+  days: number
+  peakRolling: number
+  peakWeekly: number
+  peakMonthly: number
+  resets: number
+}
+
 const WINDOW_KEYS: readonly WindowKey[] = ["rolling", "weekly", "monthly"]
 
 function sortedSnapshots(snapshots: readonly UsageSnapshot[]): UsageSnapshot[] {
@@ -87,6 +95,21 @@ export function buildDailyHistory(
     out.push(day)
   }
   return out
+}
+
+export function summarizeHistoryWeek(
+  snapshots: readonly UsageSnapshot[],
+  now = Date.now(),
+): WeekSummary {
+  const days = buildDailyHistory(snapshots, 7, now)
+  const resets = detectUsageResets(snapshots).filter((event) => event.at >= now - 7 * DAY_MS && event.at <= now)
+  return {
+    days: days.length,
+    peakRolling: days.reduce((max, day) => Math.max(max, day.rolling), 0),
+    peakWeekly: days.reduce((max, day) => Math.max(max, day.weekly), 0),
+    peakMonthly: days.reduce((max, day) => Math.max(max, day.monthly), 0),
+    resets: resets.length,
+  }
 }
 
 export function buildUsageHeatmap(

@@ -23,6 +23,7 @@ import {
   formatUsd,
   identityText,
   relativeAge,
+  sourceLabel,
   span,
 } from "../present/index.ts"
 import type { IdentityDisplay } from "../settings/index.ts"
@@ -38,6 +39,8 @@ type TuiPrefs = VisibleWindows & {
   alertReset?: boolean
   alertTight?: boolean
   alertSpike?: boolean
+  alertBudget?: boolean
+  activeAccount?: string
   quietEnabled?: boolean
   quietStart?: number
   quietEnd?: number
@@ -74,6 +77,8 @@ export default Plugin.define({
         alertReset: true,
         alertTight: true,
         alertSpike: true,
+        alertBudget: true,
+        activeAccount: "",
         quietEnabled: false,
         quietStart: 22,
         quietEnd: 8,
@@ -174,6 +179,12 @@ export default Plugin.define({
             alertSpike: (value) => {
               d.alertSpike = value
             },
+            alertBudget: (value) => {
+              d.alertBudget = value
+            },
+            activeAccount: (value) => {
+              d.activeAccount = value
+            },
             quietEnabled: (value) => {
               d.quietEnabled = value
             },
@@ -226,6 +237,7 @@ export default Plugin.define({
           alertReset: tuiPrefs.alertReset !== false,
           alertTight: tuiPrefs.alertTight !== false,
           alertSpike: tuiPrefs.alertSpike !== false,
+          alertBudget: tuiPrefs.alertBudget !== false,
           quietEnabled: tuiPrefs.quietEnabled === true,
           quietStart: typeof tuiPrefs.quietStart === "number" ? tuiPrefs.quietStart : 22,
           quietEnd: typeof tuiPrefs.quietEnd === "number" ? tuiPrefs.quietEnd : 8,
@@ -619,6 +631,7 @@ export default Plugin.define({
                   { title: c.toggleBars(!showBars()), value: "bars" },
                   { title: c.toggleRemaining(!showRemaining()), value: "remaining" },
                   { title: c.pickWindows, value: "windows" },
+                  { title: c.accountItem(tuiPrefs.activeAccount || ""), value: "account" },
                   { title: c.thresholdItem("5h", warnFor("rolling")), value: "threshold:rolling" },
                   { title: c.thresholdItem("1w", warnFor("weekly")), value: "threshold:weekly" },
                   { title: c.thresholdItem("1m", warnFor("monthly")), value: "threshold:monthly" },
@@ -648,6 +661,34 @@ export default Plugin.define({
                 pushSharedPrefs({ showRemaining: next })
               } else if (action === "windows") {
                 await pickWindows()
+              } else if (action === "account") {
+                const c = copy()
+                let list: Array<{ id: string; org: string; email: string; source: string }> = []
+                try {
+                  const res = (await (ctx.client.rpc(Limits) as any).accounts({}, { signal: stopCtrl.signal })) as {
+                    accounts?: typeof list
+                  }
+                  if (Array.isArray(res?.accounts)) list = res.accounts
+                } catch {}
+                if (stopCtrl.signal.aborted) return
+                const display = tuiPrefs.identityDisplay ?? "full"
+                const picked = await ctx.ui.dialog.select<string>({
+                  title: c.accountTitle,
+                  options: [
+                    { title: c.accountAuto, value: "" },
+                    ...list.map((acc) => {
+                      const who = identityText(acc.org, acc.email, display, c.identityHidden)
+                      const src = sourceLabel(acc.source, lang())
+                      return { title: [who, src].filter(Boolean).join(" · ") || acc.id.slice(0, 8), value: acc.id }
+                    }),
+                  ],
+                })
+                if (picked === null || picked === undefined) continue
+                await setTuiPrefs((d) => {
+                  d.activeAccount = picked
+                })
+                pushSharedPrefs({ activeAccount: picked })
+                await refresh(true)
               } else if (action.startsWith("threshold:")) {
                 const key = action.slice("threshold:".length) as "rolling" | "weekly" | "monthly"
                 const values = [50, 70, 80, 90, 0]
@@ -671,6 +712,7 @@ export default Plugin.define({
                       { title: c.toggleAlertReset(tuiPrefs.alertReset !== false), value: "reset" },
                       { title: c.toggleAlertTight(tuiPrefs.alertTight !== false), value: "tight" },
                       { title: c.toggleAlertSpike(tuiPrefs.alertSpike !== false), value: "spike" },
+                      { title: c.toggleAlertBudget(tuiPrefs.alertBudget !== false), value: "budget" },
                       { title: c.back, value: "back" },
                     ],
                   })
@@ -699,6 +741,12 @@ export default Plugin.define({
                       d.alertSpike = next
                     })
                     pushSharedPrefs({ alertSpike: next })
+                  } else if (picked === "budget") {
+                    const next = tuiPrefs.alertBudget === false
+                    await setTuiPrefs((d) => {
+                      d.alertBudget = next
+                    })
+                    pushSharedPrefs({ alertBudget: next })
                   }
                 }
               } else if (action === "quiet") {

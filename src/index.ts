@@ -43,6 +43,7 @@ export default Plugin.define({
       getPrefs: () => service.getPrefs(),
       setPrefs: (input) => service.setPrefs(input),
       history: () => service.history(),
+      accounts: () => service.accounts(),
       updateStatus: (input) => service.updateStatus(input),
       installUpdate: () => service.installUpdate(),
       setUpdateConfig: (input) => service.setUpdateConfig(input),

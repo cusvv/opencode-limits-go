@@ -33,6 +33,14 @@ export function burnSpikeMessage(spike: BurnSpike, lang: Locale = "en"): string 
   })
 }
 
+export function budgetAlertMessage(budget: WindowBudget, lang: Locale = "en"): string {
+  return message(lang, "alert.budget", {
+    label: windowLabelForKey(budget.key, lang),
+    over: budget.overByPct,
+    projected: budget.projectedPct,
+  })
+}
+
 export function windowVerdictText(verdict: WindowVerdict, lang: Locale = "en"): string {
   const label = windowLabelForKey(verdict.labelKey, lang)
   if (verdict.kind === "exhausted") {

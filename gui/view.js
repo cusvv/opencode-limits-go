@@ -59,6 +59,7 @@ function createViews(deps) {
                 radius: 999,
                 clip: true,
                 help: opts.help,
+                onPress: opts.onPress,
             },
             children,
         )
@@ -103,9 +104,10 @@ function createViews(deps) {
         const s = state.sharedPrefs()
         const l = state.lang()
         const t = state.t
+        const placements = Array.isArray(p.placements) ? p.placements : []
+        const previewRows = card && card.ok ? core.selectStripRows(card.rows, state.visibleWindows(), p.stripMode) : []
         if (!preview) {
-            if (state.isAutoHidden()) return null
-            const placements = Array.isArray(p.placements) ? p.placements : []
+            if (state.isAutoHidden(previewRows)) return null
             if (!placements.includes(variant)) return null
             if (variant === "top" && active === false) return null
         }
@@ -124,6 +126,7 @@ function createViews(deps) {
         const showPct = p.showPercent === true || p.showBars !== true || (chrome && compact === true) || compactTitlebar
         const stripMode = variant === "titlebar" && titlebarMode === "tightest" ? "tightest" : p.stripMode
         const rows = card && card.ok ? core.selectStripRows(card.rows, state.visibleWindows(), stripMode, now) : []
+        const openLimits = preview ? undefined : () => void state.showLimits(true)
         const base = t("command.limits")
         const errorText =
             card && card.ok
@@ -162,12 +165,13 @@ function createViews(deps) {
                     rowChildren.push(
                         miniBar({
                             key: "bar",
-                            used: row.used,
+                            used: core.displayPercent(row.used, showRemaining),
                             width: metrics.barWidth,
                             height: metrics.barHeight,
                             palette,
                             warnAt: rowWarn,
                             elapsedRatio: p.showElapsedTick ? core.windowElapsedRatio(row, now) : null,
+                            onPress: openLimits,
                         }),
                     )
                 }
@@ -221,7 +225,7 @@ function createViews(deps) {
                 border: chrome ? "border-base" : undefined,
                 fill: chrome ? "surface-1" : undefined,
                 hover: preview ? undefined : "surface-hover",
-                onPress: preview ? undefined : () => void state.showLimits(true),
+                onPress: openLimits,
             },
             content,
         )
@@ -248,6 +252,187 @@ function createViews(deps) {
                 compact: props?.compact === true,
             }),
         )
+    }
+
+    /** @returns {{ label: string, title: string, icon: string, tone: "accent" | "warning" | "danger" } | null} */
+    function composerPillView() {
+        const p = state.guiPrefs()
+        const placements = Array.isArray(p.placements) ? p.placements : []
+        const c = state.card()
+        if (
+            !placements.includes("composer") ||
+            state.isAutoHidden(c && c.ok ? core.selectStripRows(c.rows, state.visibleWindows(), p.stripMode) : [])
+        ) {
+            return null
+        }
+        const l = state.lang()
+        const t = state.t
+        const s = state.sharedPrefs()
+        if (!c || !c.ok) {
+            const error = c ? core.shortErrorLabel(core.cardErrorText(c, l), l) : "…"
+            return {
+                label: `${t("command.limits")}: ${error}`,
+                title: `${t("command.limits")}: ${c ? core.cardErrorText(c, l) || error : "…"}`,
+                icon: "bolt",
+                tone: "warning",
+            }
+        }
+        const now = Date.now()
+        const rows = core.selectStripRows(c.rows, state.visibleWindows(), p.stripMode, now)
+        const remaining = s.showRemaining === true
+        const label = rows
+            .map((/** @type {any} */ row) => `${core.windowLabel(row, l)} ${core.displayPercent(row.used, remaining)}%`)
+            .join(" · ")
+        const exhausted = c.rows.some((/** @type {any} */ row) => row.used >= 100 || row.status === "limited")
+        const warning = c.rows.some((/** @type {any} */ row) => {
+            const warn = fmt.warnThresholdFor(s, core.rowWindowKey(row))
+            return (warn > 0 && row.used >= warn) || core.estimateWindowPace(row, now, c.snapshots)?.kind === "hot"
+        })
+        return {
+            label: label || t("command.limits"),
+            title: `${t("command.limits")}: ${core.cardText(c, l)}`,
+            icon: "bolt",
+            tone: exhausted ? "danger" : warning ? "warning" : "accent",
+        }
+    }
+
+    /**
+     * @param {View} view
+     * @param {ComposerPillProps} _props
+     */
+    function renderComposerMenu(view, _props) {
+        return view.Memo("opencode-limits-go-composer-menu", `${state.version()}:${state.lang()}`, () => buildComposerMenu())
+    }
+
+    function buildComposerMenu() {
+        const p = state.guiPrefs()
+        const l = state.lang()
+        const t = state.t
+        const now = Date.now()
+        const c = state.card()
+        /** @type {UiNode[]} */
+        const body = []
+        if (!c) {
+            body.push(
+                ui.row({ key: "loading", gap: 8, align: "center" }, [
+                    ui.loader({ key: "loader", size: 16 }),
+                    ui.text(t("limits.failed"), { key: "text", size: 11, color: "text-weak" }),
+                ]),
+            )
+        } else if (!c.ok) {
+            body.push(
+                ui.text(core.cardErrorText(c, l) || t("limits.failed"), {
+                    key: "error",
+                    size: 11,
+                    color: "status-danger-strong",
+                    wrap: true,
+                }),
+            )
+        } else {
+            const remaining = state.sharedPrefs().showRemaining === true
+            const rows = core.selectStripRows(c.rows, state.visibleWindows(), p.stripMode, now)
+            for (const row of rows) {
+                const rowWarn = fmt.warnThresholdFor(state.sharedPrefs(), core.rowWindowKey(row))
+                body.push(
+                    ui.row({ key: row.key ?? row.label, gap: 6, align: "center" }, [
+                        ui.text(core.windowLabel(row, l), { key: "label", w: 34, size: 11, color: "text-weak" }),
+                        miniBar({
+                            key: "bar",
+                            used: core.displayPercent(row.used, remaining),
+                            width: 56,
+                            height: 5,
+                            palette: fmt.resolvePalette(p.palette),
+                            warnAt: rowWarn,
+                        }),
+                        ui.text(`${core.displayPercent(row.used, remaining)}%`, {
+                            key: "pct",
+                            w: 34,
+                            size: 11,
+                            textAlign: "end",
+                            tabular: true,
+                        }),
+                        ui.text(fmt.resetLine(row, now, l, p.timeFormat, p.resetFormat, t), {
+                            key: "reset",
+                            size: 10,
+                            color: "text-weak",
+                            grow: 1,
+                            shrink: true,
+                            minW: 0,
+                            wrap: true,
+                        }),
+                    ]),
+                )
+            }
+            if (p.dialogBudget) {
+                for (const row of c.rows) {
+                    const budget = core.windowBudget(row, now, c.snapshots)
+                    if (!budget) continue
+                    body.push(
+                        ui.text(core.budgetText(budget, l), {
+                            key: `budget-${budget.key}`,
+                            size: 10,
+                            color: budget.status === "over" ? "status-warning" : "text-weak",
+                            tabular: true,
+                            wrap: true,
+                        }),
+                    )
+                }
+            }
+        }
+        body.push(
+            ui.row({ key: "menu-actions", w: "full", gap: 6, align: "center", wrap: true }, [
+                ui.button({
+                    key: "open",
+                    text: t("limits.open"),
+                    variant: "contrast",
+                    size: "small",
+                    onPress: () => void state.showLimits(true),
+                }),
+                ui.button({
+                    key: "analytics",
+                    text: t("analytics.title"),
+                    variant: "neutral",
+                    size: "small",
+                    onPress: () => state.openAnalyticsPanel(),
+                }),
+                ui.button({
+                    key: "settings",
+                    text: t("limits.settings"),
+                    icon: "settings-gear",
+                    variant: "ghost",
+                    size: "small",
+                    onPress: () => state.openSettings(),
+                }),
+            ]),
+        )
+        return ui.col({ key: "composer-menu", w: "full", gap: 8 }, body)
+    }
+
+    /**
+     * @param {View} view
+     */
+    function renderPluginSetting(view) {
+        return view.Memo("opencode-limits-go-setting", `${state.version()}:${state.lang()}`, () => {
+            const l = state.lang()
+            const t = state.t
+            const c = state.card()
+            const summary =
+                c && c.ok
+                    ? core.cardText(c, l)
+                    : c
+                      ? core.shortErrorLabel(core.cardErrorText(c, l), l)
+                      : "…"
+            return ui.row({ key: "plugin-setting", gap: 8, align: "center" }, [
+                ui.text(summary, { key: "summary", size: 11, color: "text-weak", tabular: true }),
+                ui.button({
+                    key: "open",
+                    text: t("limits.open"),
+                    variant: "neutral",
+                    size: "small",
+                    onPress: () => void state.showLimits(true),
+                }),
+            ])
+        })
     }
 
     /**
@@ -339,7 +524,7 @@ function createViews(deps) {
                     ),
                     miniBar({
                         key: "bar",
-                        used: row.used,
+                        used: core.displayPercent(row.used, showRemaining),
                         width: 72,
                         height: 6,
                         palette,
@@ -695,15 +880,31 @@ function createViews(deps) {
                     ui.text(t("analytics.title"), { key: "title", size: 14, weight: "medium", color: "text-strong" }),
                     ui.text(t("analytics.description"), { key: "desc", size: 11, color: "text-weak", wrap: true }),
                 ]),
-                ui.button({
-                    key: "refresh",
-                    text: t("analytics.refresh"),
-                    icon: "refresh",
-                    variant: "neutral",
-                    size: "small",
-                    loading,
-                    onPress: () => state.openAnalytics(),
-                }),
+                ui.row({ key: "actions", gap: 4, align: "center", wrap: true }, [
+                    ui.button({
+                        key: "refresh",
+                        text: t("analytics.refresh"),
+                        icon: "refresh",
+                        variant: "neutral",
+                        size: "small",
+                        loading,
+                        onPress: () => state.openAnalytics(),
+                    }),
+                    ui.button({
+                        key: "export-csv",
+                        text: t("analytics.exportCsv"),
+                        variant: "neutral",
+                        size: "small",
+                        onPress: () => void state.exportHistory("csv"),
+                    }),
+                    ui.button({
+                        key: "export-json",
+                        text: t("analytics.exportJson"),
+                        variant: "neutral",
+                        size: "small",
+                        onPress: () => void state.exportHistory("json"),
+                    }),
+                ]),
             ]),
         )
 
@@ -742,6 +943,32 @@ function createViews(deps) {
             }
         }
 
+        if (snapshots.length) {
+            const week = core.summarizeHistoryWeek(snapshots, now)
+            body.push(
+                ui.col(
+                    { key: "analytics-week", gap: 3, pad: 8, px: 10, radius: 8, border: "border-weak", fill: "surface-1" },
+                    [
+                        ui.text(t("analytics.weekSummaryTitle"), {
+                            key: "title",
+                            size: 11,
+                            weight: "medium",
+                            color: "text-strong",
+                        }),
+                        ui.text(
+                            t("analytics.weekSummary", {
+                                r: week.peakRolling,
+                                w: week.peakWeekly,
+                                m: week.peakMonthly,
+                                resets: week.resets,
+                            }),
+                            { key: "value", size: 10, color: "text-weak", tabular: true, wrap: true },
+                        ),
+                    ],
+                ),
+            )
+        }
+
         if (!snapshots.length) {
             body.push(
                 ui.col(
@@ -759,27 +986,59 @@ function createViews(deps) {
             const resetEvents = core
                 .detectUsageResets(snapshots)
                 .filter((/** @type {any} */ e) => e.at >= now - 14 * 86_400_000)
-            /** @type {Array<{ name: string, values: number[], color: Color }>} */
+            /** @type {Record<string, number>} */
+            const forecasts = {}
+            if (card && card.ok) {
+                for (const row of card.rows) {
+                    const key = core.rowWindowKey(row)
+                    const budget = core.windowBudget(row, now, card.snapshots)
+                    if (key && budget) forecasts[key] = budget.projectedPct
+                }
+            }
+            const forecastParts = []
+            for (const item of [
+                { key: "rolling", label: core.windowLabel({ key: "rolling", label: "5h" }, l) },
+                { key: "weekly", label: core.windowLabel({ key: "weekly", label: "1w" }, l) },
+                { key: "monthly", label: core.windowLabel({ key: "monthly", label: "1m" }, l) },
+            ]) {
+                if (forecasts[item.key] === undefined) continue
+                forecastParts.push(t("analytics.forecastValue", { label: item.label, pct: forecasts[item.key] }))
+            }
+            /** @type {Array<{ key: "rolling" | "weekly" | "monthly", name: string, values: number[], color: Color }>} */
             const series = [
                 {
+                    key: "rolling",
                     name: core.windowLabel({ key: "rolling", label: "5h" }, l),
                     values: days.map((/** @type {any} */ d) => Number(d.rolling) || 0),
                     color: "status-success",
                 },
                 {
+                    key: "weekly",
                     name: core.windowLabel({ key: "weekly", label: "1w" }, l),
                     values: days.map((/** @type {any} */ d) => Number(d.weekly) || 0),
                     color: "accent",
                 },
                 {
+                    key: "monthly",
                     name: core.windowLabel({ key: "monthly", label: "1m" }, l),
                     values: days.map((/** @type {any} */ d) => Number(d.monthly) || 0),
                     color: "status-warning",
                 },
             ]
             const labelW = 48
-            const seriesRows = series.map((item) =>
-                ui.row({ key: `series-${item.name}`, w: "full", gap: 6 }, [
+            const forecastW = 42
+            const seriesRows = series.map((item) => {
+                const projected = forecasts[item.key]
+                const projectedColor =
+                    projected === undefined
+                        ? "text-weak"
+                        : projected >= 100
+                          ? "status-danger"
+                          : projected >= 90
+                            ? "status-warning"
+                            : "text-weak"
+                /** @type {UiNode[]} */
+                const rowChildren = [
                     ui.row({ key: "label", w: labelW, gap: 4, align: "center" }, [
                         ui.box({ key: "dot", w: 8, h: 8, radius: 99, fill: item.color }),
                         ui.text(item.name, { key: "name", size: 10, color: "text-weak" }),
@@ -801,8 +1060,32 @@ function createViews(deps) {
                             ])
                         }),
                     ),
-                ]),
-            )
+                ]
+                if (projected !== undefined) {
+                    const barH = Math.max(2, Math.round((Math.min(120, Math.max(0, projected)) / 120) * 52))
+                    rowChildren.push(
+                        ui.col({ key: "forecast", w: forecastW, h: 52, gap: 2, justify: "end", align: "center" }, [
+                            ui.text(`${projected}%`, {
+                                key: "pct",
+                                size: 9,
+                                color: projectedColor,
+                                tabular: true,
+                                help: t("analytics.forecastHint"),
+                            }),
+                            ui.box({
+                                key: "bar",
+                                w: 5,
+                                h: barH,
+                                radius: 2,
+                                fill: projectedColor === "text-weak" ? item.color : projectedColor,
+                                opacity: 0.7,
+                                help: t("analytics.forecastHint"),
+                            }),
+                        ]),
+                    )
+                }
+                return ui.row({ key: `series-${item.name}`, w: "full", gap: 6 }, rowChildren)
+            })
             const resetStrip = ui.row({ key: "reset-row", w: "full", gap: 6, align: "center" }, [
                 ui.spacer({ key: "spacer", w: labelW }),
                 ui.row(
@@ -824,6 +1107,7 @@ function createViews(deps) {
                         }),
                     ),
                 ),
+                forecastParts.length > 0 ? ui.spacer({ key: "forecast-spacer", w: forecastW }) : null,
             ])
             const recentResets = resetEvents
                 .slice(-6)
@@ -851,6 +1135,15 @@ function createViews(deps) {
                                 tabular: true,
                             }),
                         ]),
+                        forecastParts.length > 0
+                            ? ui.text(t("analytics.forecast", { value: forecastParts.join(" · ") }), {
+                                  key: "forecast-line",
+                                  size: 10,
+                                  color: "text-weak",
+                                  tabular: true,
+                                  wrap: true,
+                              })
+                            : null,
                         ...seriesRows,
                         ui.row({ key: "history-axis", w: "full", gap: 6 }, [
                             ui.spacer({ key: "spacer", w: labelW }),
@@ -868,6 +1161,15 @@ function createViews(deps) {
                                     tabular: true,
                                 }),
                             ]),
+                            forecastParts.length > 0
+                                ? ui.text(t("analytics.forecastHint"), {
+                                      key: "forecast-axis",
+                                      w: forecastW,
+                                      size: 9,
+                                      color: "text-weak",
+                                      textAlign: "center",
+                                  })
+                                : null,
                         ]),
                         ui.text(t("analytics.resetMarkers"), { key: "reset-title", size: 10, color: "text-weak" }),
                         resetStrip,
@@ -1114,7 +1416,13 @@ function createViews(deps) {
                 : t("settings.placement.none")
         const preview = buildStrip({
             card: PREVIEW_CARD,
-            variant: placements.includes("top") ? "top" : placements.includes("titlebar") ? "titlebar" : "bottom",
+            variant: placements.includes("top")
+                ? "top"
+                : placements.includes("titlebar")
+                  ? "titlebar"
+                  : placements.includes("bottom")
+                    ? "bottom"
+                    : "bottom",
             preview: true,
         })
         const hourOptions = Array.from({ length: 24 }, (_, hour) => ({
@@ -1308,6 +1616,20 @@ function createViews(deps) {
                 labels("settings.identity")(fmt.IDENTITY_DISPLAYS),
                 (value) => void state.setShared({ identityDisplay: value }),
             ),
+            selectRow(
+                "opencode-limits-go-account",
+                t("settings.account.title"),
+                t("settings.account.description"),
+                s.activeAccount || "",
+                [
+                    { value: "", label: t("settings.account.auto") },
+                    ...state.accounts().map((/** @type {any} */ acc) => ({
+                        value: String(acc.id || ""),
+                        label: fmt.accountLabel(acc, s, t, l),
+                    })),
+                ],
+                (value) => void state.setActiveAccount(value),
+            ),
             switchRow(
                 "opencode-limits-go-dialogpace",
                 t("settings.dialogPace.title"),
@@ -1387,6 +1709,13 @@ function createViews(deps) {
                 t("settings.alertSpike.description"),
                 s.alertSpike !== false,
                 (checked) => void state.setShared({ alertSpike: checked }),
+            ),
+            switchRow(
+                "opencode-limits-go-alertbudget",
+                t("settings.alertBudget.title"),
+                t("settings.alertBudget.description"),
+                s.alertBudget !== false,
+                (checked) => void state.setShared({ alertBudget: checked }),
             ),
             selectRow(
                 "opencode-limits-go-threshold-rolling",
@@ -1567,6 +1896,9 @@ function createViews(deps) {
 
     return {
         renderStripSlot,
+        composerPillView,
+        renderComposerMenu,
+        renderPluginSetting,
         renderLimitsDialog,
         renderAnalyticsPanel,
         renderSettingsPage,

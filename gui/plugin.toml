@@ -1,11 +1,12 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-limits-go"
 name = "OpenCode Go limits"
-version = "2.4.0"
+version = "2.5.0"
 contract = "1.22"
 description = "OpenCode Go quota (5h / 1w / 1m) in the desktop strip, limits dialog and settings."
 entry = "init.js"
-capabilities = ["server-rpc"]
+app = "app.js"
+capabilities = ["server-rpc", "workspace-write"]
 license = "MIT"
 homepage = "https://github.com/cusvv/opencode-limits-go"
 authors = ["cusvv"]

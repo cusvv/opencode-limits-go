@@ -500,6 +500,55 @@ test("account change resets history instead of appending", async () => {
   await service.dispose()
 })
 
+test("multi-account lists accounts, switches selection, and keeps separate history", async () => {
+  const t = clock()
+  const storage = memoryStorage()
+  const a = identity("tok-a", "Alice")
+  const b = identity("tok-b", "Bob")
+  const { service } = await buildService({
+    storage,
+    credentials: fakeCredentials(() => [a, b]),
+    now: t.now,
+    fetchUsage: async (access) => (access === "tok-a" ? usagePayload(10) : usagePayload(70)),
+  })
+  const listed = await service.accounts()
+  assert.equal(listed.accounts.length, 2)
+  assert.ok(listed.accounts.every((entry) => entry.id && entry.org && entry.email))
+  assert.equal(JSON.stringify(listed).includes("tok-a"), false)
+  assert.equal(JSON.stringify(listed).includes("tok-b"), false)
+
+  const first = await service.status({ force: true })
+  assert.equal(first.org, "Alice")
+  assert.equal(first.rows[0]?.used, 10)
+
+  await service.setPrefs({ activeAccount: listed.accounts[1]!.id })
+  const second = await service.status({ force: true })
+  assert.equal(second.org, "Bob")
+  assert.equal(second.rows[0]?.used, 70)
+  assert.match(second.accountId ?? "", /^[0-9a-f]+$/)
+
+  await service.setPrefs({ activeAccount: "" })
+  const back = await service.status({ force: true })
+  assert.equal(back.org, "Alice")
+  assert.equal(back.rows[0]?.used, 10)
+
+  // Returning to Bob keeps his earlier history instead of starting over.
+  await service.setPrefs({ activeAccount: listed.accounts[1]!.id })
+  t.advance(10_000)
+  await service.status({ force: true })
+  const bobHistory = await service.history()
+  assert.ok(bobHistory.snapshots.length >= 2)
+  assert.ok(bobHistory.snapshots.every((snap) => snap.rolling === 70))
+
+  await service.setPrefs({ activeAccount: listed.accounts[0]!.id })
+  t.advance(10_000)
+  await service.status({ force: true })
+  const aliceHistory = await service.history()
+  assert.ok(aliceHistory.snapshots.length >= 2)
+  assert.ok(aliceHistory.snapshots.every((snap) => snap.rolling === 10))
+  await service.dispose()
+})
+
 test("usage events debounce and cool down, and the reset timer invalidates the cache", async () => {
   const t = clock()
   const scheduler = fakeScheduler()
@@ -573,6 +622,8 @@ test("prefs merge defaults with storage above options; setPrefs cannot change au
     alertReset: true,
     alertTight: true,
     alertSpike: true,
+    alertBudget: true,
+    activeAccount: "",
     quietEnabled: false,
     quietStart: 22,
     quietEnd: 8,
@@ -604,6 +655,8 @@ test("prefs merge defaults with storage above options; setPrefs cannot change au
       alertReset: true,
       alertTight: true,
       alertSpike: true,
+      alertBudget: true,
+      activeAccount: "",
       quietEnabled: false,
       quietStart: 22,
       quietEnd: 8,

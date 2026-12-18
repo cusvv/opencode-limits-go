@@ -30,6 +30,7 @@ import {
   selectSnapshotsForClient,
   selectStripRows,
   shouldHideStrip,
+  summarizeHistoryWeek,
   summarizeStatsByProvider,
   tightestRow,
   windowBudget,
@@ -652,6 +653,12 @@ test("analytics helpers detect resets, daily max buckets, and rolling burn heatm
   const hour = day1Date.getHours()
   assert.equal(heat.cells[row]?.[hour], 10)
   assert.equal(heat.total, 10)
+
+  const summary = summarizeHistoryWeek(snapshots, day1 + 26 * 3_600_000)
+  assert.equal(summary.peakRolling, 20)
+  assert.equal(summary.peakWeekly, 25)
+  assert.equal(summary.peakMonthly, 31)
+  assert.equal(summary.resets, 1)
 })
 
 test("inQuietHours handles overnight and daytime ranges", () => {

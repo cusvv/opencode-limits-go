@@ -7,9 +7,16 @@ import {
   inQuietHours,
   newAlerts,
   recoveredAlerts,
+  windowBudget,
   windowVerdict,
 } from "../core/index.ts"
-import { alertMessage, burnSpikeMessage, resetAlertMessage, windowVerdictText } from "../present/index.ts"
+import {
+  alertMessage,
+  budgetAlertMessage,
+  burnSpikeMessage,
+  resetAlertMessage,
+  windowVerdictText,
+} from "../present/index.ts"
 
 export const ALERT_STATE_VERSION = 1
 export const SYSTEM_NOTIFY_INTERVAL_MS = 10 * 60_000
@@ -20,6 +27,7 @@ export type AlertState = {
   notified: Record<string, number>
   exhausted: string[]
   risk: Record<string, string>
+  budget: Record<string, string>
   spikeAt: number
   systemAt?: number
 }
@@ -34,6 +42,7 @@ export type AlertPrefs = {
   alertReset?: boolean
   alertTight?: boolean
   alertSpike?: boolean
+  alertBudget?: boolean
   quietEnabled?: boolean
   quietStart?: number
   quietEnd?: number
@@ -43,7 +52,7 @@ export type AlertPrefs = {
 }
 
 export type AlertNotification = {
-  kind: "threshold" | "reset" | "tight" | "spike"
+  kind: "threshold" | "reset" | "tight" | "spike" | "budget"
   variant: "default" | "success" | "error" | "warning"
   text: string
   attention: boolean
@@ -69,6 +78,7 @@ export type AlertStateInput = {
   notified?: Readonly<Record<string, number>>
   exhausted?: readonly string[]
   risk?: Readonly<Record<string, string>>
+  budget?: Readonly<Record<string, string>>
   spikeAt?: number
   systemAt?: number
 }
@@ -87,6 +97,12 @@ export function createAlertState(initial: AlertStateInput = {}): AlertState {
       if (typeof value === "string") risk[key] = value
     }
   }
+  const budget: Record<string, string> = {}
+  if (initial.budget && typeof initial.budget === "object") {
+    for (const [key, value] of Object.entries(initial.budget)) {
+      if (typeof value === "string") budget[key] = value
+    }
+  }
   const exhausted = Array.isArray(initial.exhausted)
     ? initial.exhausted.filter((key): key is string => typeof key === "string")
     : []
@@ -95,6 +111,7 @@ export function createAlertState(initial: AlertStateInput = {}): AlertState {
     notified,
     exhausted,
     risk,
+    budget,
     spikeAt: isFiniteNumber(initial.spikeAt) ? initial.spikeAt : 0,
   }
   if (isFiniteNumber(initial.systemAt)) state.systemAt = initial.systemAt
@@ -119,6 +136,7 @@ export function reduceAlerts(
   const notified = new Map<string, number>(changedAccount ? [] : Object.entries(state.notified))
   const exhausted = new Set<string>(changedAccount ? [] : state.exhausted)
   const risk: Record<string, string> = changedAccount ? {} : { ...state.risk }
+  const budget: Record<string, string> = changedAccount ? {} : { ...state.budget }
   let spikeAt = changedAccount ? 0 : state.spikeAt
   let systemAt = changedAccount ? undefined : state.systemAt
 
@@ -131,6 +149,7 @@ export function reduceAlerts(
   const alertReset = prefs.alertReset !== false
   const alertTight = prefs.alertTight !== false
   const alertSpike = prefs.alertSpike !== false
+  const alertBudget = prefs.alertBudget !== false
   const quiet =
     prefs.quietEnabled === true && inQuietHours(now, prefs.quietStart ?? 22, prefs.quietEnd ?? 8)
 
@@ -188,11 +207,28 @@ export function reduceAlerts(
     }
   }
 
+  for (const row of card.rows) {
+    const summary = windowBudget(row, now, card.snapshots)
+    if (!summary || summary.status !== "over") continue
+    const id = row.key ?? row.label
+    const signature = String(row.resetsAtMs ?? 0)
+    if (budget[id] === signature) continue
+    budget[id] = signature
+    if (!alertBudget) continue
+    notifications.push({
+      kind: "budget",
+      variant: "warning",
+      text: budgetAlertMessage(summary, prefs.lang),
+      attention: false,
+    })
+  }
+
   const next: AlertState = {
     account,
     notified: Object.fromEntries(notified),
     exhausted: [...exhausted],
     risk,
+    budget,
     spikeAt,
   }
   if (systemAt !== undefined) next.systemAt = systemAt
