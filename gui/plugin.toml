@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "opencode-limits-go"
 name = "OpenCode Go limits"
-version = "2.0.1"
+version = "2.0.2"
 contract = "1.22"
 description = "OpenCode Go quota (5h / 1w / 1m) in the desktop strip, limits dialog and settings."
 entry = "init.js"

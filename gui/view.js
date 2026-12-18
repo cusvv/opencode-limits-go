@@ -617,23 +617,20 @@ function createViews(deps) {
                 onPress: () => state.closeDialog(),
             }),
         ]
-        body.push(
-            ui.row({ key: "footer", justify: "between", align: "center", gap: 8, mt: 4 }, [
-                ui.row({ key: "footer-left", gap: 6, align: "center" }, footerLeft),
-                ui.row({ key: "footer-right", gap: 8, align: "center" }, footerRight),
-            ]),
-        )
-
         const description =
             c && c.ok ? fmt.dialogDescription(c, now, s.identityDisplay, t, l) : c ? "" : "…"
-        return ui.col({ key: "limits-dialog", w: 520, gap: 9 }, [
+        return ui.col({ key: "limits-dialog", w: "full", fill: "bg-base" }, [
             ui.dialogHeader({
                 key: "header",
                 title: t("command.limits"),
                 description,
                 closeLabel: t("limits.close"),
             }),
-            ui.col({ key: "body", gap: 9, px: 16, pb: 16 }, body),
+            ui.col({ key: "body", w: "full", gap: 9, px: 16, pt: 4, pb: 8 }, body),
+            ui.row({ key: "footer", w: "full", px: 16, py: 12, justify: "between", align: "center", gap: 8 }, [
+                ui.row({ key: "footer-left", gap: 6, align: "center" }, footerLeft),
+                ui.row({ key: "footer-right", gap: 8, align: "center" }, footerRight),
+            ]),
         ])
     }
 
