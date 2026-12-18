@@ -759,44 +759,72 @@ function createViews(deps) {
             const resetEvents = core
                 .detectUsageResets(snapshots)
                 .filter((/** @type {any} */ e) => e.at >= now - 14 * 86_400_000)
-            const labels = days.map((/** @type {any} */ d) => fmt.shortDay(d.at))
-            /** @type {UiChartSeries[]} */
+            /** @type {Array<{ name: string, values: number[], color: Color }>} */
             const series = [
                 {
                     name: core.windowLabel({ key: "rolling", label: "5h" }, l),
-                    values: days.map((/** @type {any} */ d) => d.rolling),
+                    values: days.map((/** @type {any} */ d) => Number(d.rolling) || 0),
                     color: "status-success",
                 },
                 {
                     name: core.windowLabel({ key: "weekly", label: "1w" }, l),
-                    values: days.map((/** @type {any} */ d) => d.weekly),
+                    values: days.map((/** @type {any} */ d) => Number(d.weekly) || 0),
                     color: "accent",
                 },
                 {
                     name: core.windowLabel({ key: "monthly", label: "1m" }, l),
-                    values: days.map((/** @type {any} */ d) => d.monthly),
+                    values: days.map((/** @type {any} */ d) => Number(d.monthly) || 0),
                     color: "status-warning",
                 },
             ]
-            const resetStrip = ui.row(
-                { key: "reset-strip", w: "full", gap: 2, align: "center" },
-                days.map((/** @type {any} */ d, /** @type {number} */ index) =>
-                    ui.box({
-                        key: `reset-${index}`,
-                        grow: 1,
-                        minW: 3,
-                        h: 4,
-                        radius: 2,
-                        fill: d.resetKeys.length ? "status-info" : "surface-3",
-                        help:
-                            d.resetKeys.length > 0
-                                ? `${fmt.shortDay(d.at)} · ${d.resetKeys
-                                      .map((/** @type {string} */ k) => core.windowLabel({ key: k, label: k }, l))
-                                      .join(", ")}`
-                                : fmt.shortDay(d.at),
-                    }),
-                ),
+            const labelW = 48
+            const seriesRows = series.map((item) =>
+                ui.row({ key: `series-${item.name}`, w: "full", gap: 6 }, [
+                    ui.row({ key: "label", w: labelW, gap: 4, align: "center" }, [
+                        ui.box({ key: "dot", w: 8, h: 8, radius: 99, fill: item.color }),
+                        ui.text(item.name, { key: "name", size: 10, color: "text-weak" }),
+                    ]),
+                    ui.row(
+                        { key: "bars", grow: 1, shrink: true, minW: 0, h: 52, gap: 2 },
+                        item.values.map((value, index) => {
+                            const pct = Math.min(100, Math.max(0, Math.round(value)))
+                            return ui.col({ key: `col-${index}`, grow: 1, minW: 1, h: 52, justify: "end" }, [
+                                ui.box({
+                                    key: "bar",
+                                    w: "full",
+                                    h: pct > 0 ? Math.max(2, Math.round((pct / 100) * 52)) : 1,
+                                    radius: 2,
+                                    fill: item.color,
+                                    opacity: pct > 0 ? 0.85 : 0.2,
+                                    help: `${fmt.shortDay(days[index]?.at ?? now)} · ${item.name} ${pct}%`,
+                                }),
+                            ])
+                        }),
+                    ),
+                ]),
             )
+            const resetStrip = ui.row({ key: "reset-row", w: "full", gap: 6, align: "center" }, [
+                ui.spacer({ key: "spacer", w: labelW }),
+                ui.row(
+                    { key: "reset-strip", grow: 1, gap: 2, align: "center" },
+                    days.map((/** @type {any} */ d, /** @type {number} */ index) =>
+                        ui.box({
+                            key: `reset-${index}`,
+                            grow: 1,
+                            minW: 1,
+                            h: 5,
+                            radius: 2,
+                            fill: d.resetKeys.length ? "status-info" : "surface-3",
+                            help:
+                                d.resetKeys.length > 0
+                                    ? `${fmt.shortDay(d.at)} · ${d.resetKeys
+                                          .map((/** @type {string} */ k) => core.windowLabel({ key: k, label: k }, l))
+                                          .join(", ")}`
+                                    : fmt.shortDay(d.at),
+                        }),
+                    ),
+                ),
+            ])
             const recentResets = resetEvents
                 .slice(-6)
                 .reverse()
@@ -809,17 +837,38 @@ function createViews(deps) {
                 ui.col(
                     { key: "analytics-history", gap: 6, pad: 10, px: 12, radius: 8, border: "border-weak", fill: "surface-1" },
                     [
-                        ui.text(t("analytics.historyTitle"), { key: "title", size: 11, weight: "medium", color: "text-strong" }),
-                        ui.chart({
-                            key: "history-chart",
-                            kind: "line",
-                            labels,
-                            series,
-                            range: [0, 100],
-                            h: 150,
-                            height: 150,
-                            w: "full",
-                        }),
+                        ui.row({ key: "history-head", w: "full", justify: "between", align: "center", gap: 8 }, [
+                            ui.text(t("analytics.historyTitle"), {
+                                key: "title",
+                                size: 11,
+                                weight: "medium",
+                                color: "text-strong",
+                            }),
+                            ui.text(t("analytics.scaleHint"), {
+                                key: "scale",
+                                size: 9,
+                                color: "text-weak",
+                                tabular: true,
+                            }),
+                        ]),
+                        ...seriesRows,
+                        ui.row({ key: "history-axis", w: "full", gap: 6 }, [
+                            ui.spacer({ key: "spacer", w: labelW }),
+                            ui.row({ key: "dates", grow: 1, justify: "between" }, [
+                                ui.text(fmt.shortDay(days[0]?.at ?? now), {
+                                    key: "start",
+                                    size: 9,
+                                    color: "text-weak",
+                                    tabular: true,
+                                }),
+                                ui.text(fmt.shortDay(days[days.length - 1]?.at ?? now), {
+                                    key: "end",
+                                    size: 9,
+                                    color: "text-weak",
+                                    tabular: true,
+                                }),
+                            ]),
+                        ]),
                         ui.text(t("analytics.resetMarkers"), { key: "reset-title", size: 10, color: "text-weak" }),
                         resetStrip,
                         ui.text(recentResets || t("analytics.noResets"), {
