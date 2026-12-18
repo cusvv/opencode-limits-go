@@ -667,9 +667,12 @@ function createViews(deps) {
             title,
             description,
             ui.select({
+                key: `${id}-select`,
                 label: title,
                 value,
                 options,
+                shrink: true,
+                minW: 0,
                 onChange: (event) => onChange(event.value ?? ""),
             }),
         )
@@ -688,6 +691,7 @@ function createViews(deps) {
             title,
             description,
             ui.switch({
+                key: `${id}-switch`,
                 label: title,
                 checked: checked === true,
                 onChange: (event) => onChange(event.checked === true),
