@@ -1103,7 +1103,7 @@ function createViews(deps) {
         const t = state.t
         const v = state.visibleWindows()
         const info = state.updateInfo()
-        const managed = !!(info && (info.managedByPackageManager || info.managedByDev))
+        const managedByDev = !!(info && info.managedByDev)
 
         const placements = Array.isArray(p.placements) ? p.placements : []
         const placementText =
@@ -1485,12 +1485,12 @@ function createViews(deps) {
         ]
 
         const updateRows = [
-            managed
+            managedByDev
                 ? row(
                       "opencode-limits-go-autoupdate",
                       t("settings.autoUpdate.title"),
-                      info.managedByDev ? t("settings.autoUpdate.dev") : t("settings.autoUpdate.managed"),
-                      ui.text(info.managedByDev ? "git" : "CLI", { key: "managed", size: 11, color: "text-weak" }),
+                      t("settings.autoUpdate.dev"),
+                      ui.text("git", { key: "managed", size: 11, color: "text-weak" }),
                   )
                 : switchRow(
                       "opencode-limits-go-autoupdate",
@@ -1503,7 +1503,7 @@ function createViews(deps) {
                 "opencode-limits-go-version",
                 t("settings.version.title"),
                 fmt.updateDescription(info, t),
-                info && info.updateAvailable && !info.restartRequired && !managed
+                info && info.updateAvailable && !info.restartRequired && !managedByDev
                     ? ui.button({
                           key: "install",
                           text: t("settings.update.install"),

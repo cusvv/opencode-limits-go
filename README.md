@@ -60,7 +60,7 @@ TUI is intentionally one line in the sidebar:
 ### Credentials and updates
 - Works with OpenCode Console **OAuth** (`opencode`), saved **API keys** (`opencode-go` / `opencode`), env vars (`OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY`, `OPENCODE_ZEN_API_KEY`), plugin options, `opencode auth export`, and legacy `auth.json`.
 - Tokens never leave the server process — never sent over RPC, never shown in the UI, and redacted from logs.
-- **Dev installs (`git clone` or `local-plugins`) are never overwritten** by the updater. Release installs update only from a release that ships `SHA256SUMS`, with a version check, fail-closed archive-listing preflight, an owner-token process lock, size caps, and `package.json` written last. The update check cache is still honored for dev and package-manager installs (they are never auto-installed).
+- **Git checkouts (`.git`) are never overwritten** by the updater. Manual release folders (zip/tar extract, even under `local-plugins`) self-update from a release that ships `SHA256SUMS`, with a version check, fail-closed archive-listing preflight, an owner-token process lock, size caps, and `package.json` written last. Package-installed plugins update through OpenCode itself: the **Update now** button (or auto-update) calls the server's plugin update endpoint, which installs the package update and reloads the plugin — no CLI needed.
 
 ---
 
@@ -176,7 +176,7 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 | System notifications | Off; when enabled, 100% only, max once per 10 min |
 | Account identity | Full; mask or hide in dialog settings (shared with TUI) |
 | Fast-burn spike | +20% in 5–30 min |
-| Auto-update | On for release installs; ignored for git/`local-plugins` installs |
+| Auto-update | On for manual release folders and package installs; git checkouts update with `git pull` |
 | Language | Follow OpenCode UI (TUI falls back to `OPENCODE_LANG`/`LC_ALL`/`LANG`) |
 
 ### Verify via CLI
@@ -225,7 +225,7 @@ A healthy response has `"ok": true` and a non-empty `rows` array with language-n
 - No telemetry. Network access is limited to the OpenCode Go usage endpoint and GitHub releases.
 - Tokens are read server-side and never cross RPC. Credential lookup is time-bounded, and Windows CLI fallback blocks current-directory executable hijacking.
 - Logs are created in a private directory (`0700`) with `0600` files and redact bearer/basic tokens, JWTs, JSON secret values, auth headers, and common API-key formats.
-- Updates require HTTPS GitHub hosts, `SHA256SUMS`, a matching `package.json` version, a fail-closed archive listing check, and a stale-aware process lock with an owner token. Dev/git installs are excluded.
+- Updates require HTTPS GitHub hosts, `SHA256SUMS`, a matching `package.json` version, a fail-closed archive listing check, and a stale-aware process lock with an owner token. Git checkouts are excluded; package-managed installs go through the OpenCode server's plugin update route.
 
 ---
 

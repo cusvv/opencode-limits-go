@@ -79,7 +79,8 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - Credentials are server-side only, never over RPC/UI, and redacted in logs (Bearer/Basic/JWT/prefixed keys/headers/JSON secrets).
 - Resolution is bounded (8s host hooks, 8s CLI) under a 25s `status` deadline. CLI export is cached 10 minutes single-flight; `dropCli` clears cache and in-flight probe.
 - Windows CLI fallback uses `NoDefaultCurrentDirectoryInExePath=1` and a home cwd. 429/5xx are token-specific.
-- Dev/`local-plugins` installs are never overwritten; package-manager installs defer to `opencode plugin update`.
+- Git checkouts (`.git`) are never overwritten. Manual release-folder installs (no `.git`) self-update via the checksum-verified release installer.
+- Package-installed plugins are updated through the OpenCode server's `POST /api/plugin/update` from the Desktop GUI (`Plugins.ListAsync` resolves the package target); the server reloads affected locations. Direct server RPC install still refuses package-manager paths.
 - Release installs require HTTPS GitHub allowlist, `SHA256SUMS`, matching archive version, owner-token lock, fail-closed listing preflight, size caps, `package.json` copied last, and rollback. Check cache is honored for dev/PM installs.
 - Logs: private `0700` dir, `0600` file, `O_NOFOLLOW` where available, 256 KB rotation, write failures ignored.
 
@@ -94,7 +95,7 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 
 ## Testing
 
-- `npm test` runs core/server/ui-state/present and GUI manifest tests (138 tests): parsing, risk/pace, budget/analytics, alerts/history, auth sources + CLI cache, redaction, HTTP retry, updater checksums/listing/lock/rollback/dev guards, RPC contract, EN/RU parity.
+- `npm test` runs core/server/ui-state/present and GUI manifest tests (139 tests): parsing, risk/pace, budget/analytics, alerts/history, auth sources + CLI cache, redaction, HTTP retry, updater checksums/listing/lock/rollback/dev guards, host plugin target resolution, RPC contract, EN/RU parity.
 - `npm run build` typechecks TypeScript + `gui/*.js` against contract 1.22 and regenerates `gui/core.js`; CI runs on Linux/Windows/macOS and asserts `gui/core.js` is current on Linux.
 
 ## Known limits

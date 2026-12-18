@@ -230,12 +230,32 @@ function updateDescription(info, t) {
         if (info.managedByDev) {
             return t("settings.version.dev", { current: info.currentVersion, latest: info.latestVersion })
         }
-        if (info.managedByPackageManager) {
-            return t("settings.version.managed", { current: info.currentVersion, latest: info.latestVersion })
-        }
         return t("settings.version.available", { current: info.currentVersion, latest: info.latestVersion })
     }
     return t("settings.version.upToDate", { version: info.currentVersion })
+}
+
+/**
+ * Finds our package target in the OpenCode server plugin inventory; only package entries can be
+ * updated through the host's `/api/plugin/update`.
+ * @param {any} list
+ */
+function findHostPluginTarget(list) {
+    if (!Array.isArray(list)) return ""
+    const item = list.find((/** @type {any} */ p) => {
+        if (!p || typeof p !== "object") return false
+        const id = typeof p.id === "string" ? p.id.toLowerCase() : ""
+        const target = typeof p.target === "string" ? p.target.toLowerCase() : ""
+        const label = typeof p.label === "string" ? p.label.toLowerCase() : ""
+        return (
+            id === "opencode-limits-go" ||
+            target.startsWith("opencode-limits-go") ||
+            label.includes("opencode-limits-go") ||
+            label.includes("opencode go limits")
+        )
+    })
+    if (!item || item.source !== "package" || typeof item.target !== "string" || !item.target) return ""
+    return item.target
 }
 
 /**
@@ -550,6 +570,7 @@ module.exports = {
     dialogDescription,
     stripTooltip,
     updateDescription,
+    findHostPluginTarget,
     diagnosticsText,
     settingsEntries,
 }

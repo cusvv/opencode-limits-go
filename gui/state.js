@@ -150,6 +150,11 @@ function createAppState(ctx) {
     const dialog = ctx.GetService("Dialog")
     const system = ctx.GetService("System")
     const layout = ctx.GetService("Layout")
+    /** @type {any} */
+    let pluginAdmin = null
+    try {
+        pluginAdmin = ctx.GetService("Plugins")
+    } catch {}
 
     const prefsStore = store.Value(PREFS_STORE, clone(GUI_DEFAULTS))
     const alertStore = store.Value(ALERTS_STORE, core.createAlertState())
@@ -173,6 +178,7 @@ function createAppState(ctx) {
     let updateInfo = null
     let updateBusy = false
     let notifiedUpdateVersion = ""
+    let autoUpdateTried = ""
     /** @type {Promise<any> | null} */
     let inflight = null
     let queuedForce = false
@@ -555,6 +561,16 @@ function createAppState(ctx) {
         toast.Show({ variant: "success", title: t("settings.update.installedToast", { version }) })
     }
 
+    async function findHostPackageTarget() {
+        if (!pluginAdmin || typeof pluginAdmin.ListAsync !== "function") return ""
+        try {
+            const list = await pluginAdmin.ListAsync()
+            return fmt.findHostPluginTarget(list)
+        } catch {
+            return ""
+        }
+    }
+
     /** @param {boolean} [checkNow] */
     async function checkUpdates(checkNow = false) {
         if (disposed) return
@@ -564,18 +580,68 @@ function createAppState(ctx) {
         }
         const res = await rpc("updateStatus", { check: checkNow, autoInstall: shared.autoUpdate === true })
         if (disposed) return
+        let autoInstallHost = false
         if (res.ok && plain(res.data)) {
             updateInfo = res.data
             if (updateInfo.autoUpdated || updateInfo.restartRequired) notifyUpdated(updateInfo.latestVersion)
+            if (
+                updateInfo.updateAvailable &&
+                !updateInfo.restartRequired &&
+                !updateInfo.managedByDev &&
+                shared.autoUpdate === true
+            ) {
+                const version = String(updateInfo.latestVersion || "")
+                if (version && autoUpdateTried !== version) {
+                    autoUpdateTried = version
+                    autoInstallHost = true
+                }
+            }
         }
         if (checkNow) updateBusy = false
         bump()
+        if (autoInstallHost) void installUpdate(true)
     }
 
-    async function installUpdate() {
+    /** @param {boolean} [auto] */
+    async function installUpdate(auto = false) {
         if (disposed || updateBusy) return
         updateBusy = true
         bump()
+        const target = await findHostPackageTarget()
+        if (disposed) return
+        if (target) {
+            const res = await server.RequestAsync("POST", "/api/plugin/update", { targets: [target] })
+            if (disposed) return
+            updateBusy = false
+            if (res && res.ok) {
+                const version = (updateInfo && (updateInfo.latestVersion || updateInfo.currentVersion)) || ""
+                updateInfo = updateInfo
+                    ? {
+                          ...updateInfo,
+                          currentVersion: version || updateInfo.currentVersion,
+                          latestVersion: version || updateInfo.latestVersion,
+                          updateAvailable: false,
+                          autoUpdated: false,
+                          restartRequired: false,
+                          error: "",
+                      }
+                    : updateInfo
+                toast.Show({ variant: "success", title: t("settings.update.installedHostToast", { version }) })
+                bump()
+                return
+            }
+            if (!auto) {
+                const error = (res && (res.error || `HTTP ${res.status || 0}`)) || t("limits.failed")
+                toast.Show({ variant: "error", title: t("settings.update.failedToast", { error }) })
+            }
+            bump()
+            return
+        }
+        if (auto) {
+            updateBusy = false
+            bump()
+            return
+        }
         const res = await rpc("installUpdate", {})
         if (disposed) return
         updateBusy = false
@@ -593,7 +659,7 @@ function createAppState(ctx) {
             })
         }
         bump()
-        await checkUpdates(false)
+        if (res.ok && res.data && res.data.ok) await checkUpdates(false)
     }
 
     /** @param {boolean} enabled */

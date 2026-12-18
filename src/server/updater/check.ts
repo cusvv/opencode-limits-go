@@ -66,7 +66,7 @@ export type UpdaterDeps = {
 
 export function isDevInstall(pluginRoot: string): boolean {
   const resolved = path.resolve(pluginRoot)
-  return existsSync(path.join(resolved, ".git")) || /[\\/]local-plugins[\\/]/i.test(resolved)
+  return existsSync(path.join(resolved, ".git"))
 }
 
 export function isPackageManagerInstall(pluginRoot: string): boolean {
@@ -351,7 +351,7 @@ export function createUpdater(deps: UpdaterDeps = {}) {
         ok: false,
         version: "",
         restartRequired: false,
-        error: "Development install (git or local-plugins). Update with git pull; automatic overwrite is disabled.",
+        error: "Git checkout install. Update with git pull; automatic overwrite is disabled.",
       }
     }
     const status = await check({ force: true, autoInstall: false, signal: opts.signal })

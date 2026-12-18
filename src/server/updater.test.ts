@@ -8,6 +8,7 @@ import {
   copyVerifiedPlugin,
   createUpdater,
   findVerifiedPluginRoot,
+  isDevInstall,
   isPackageManagerInstall,
   isTrustedGitHubUrl,
   parseChecksum,
@@ -169,7 +170,8 @@ test("createUpdater detects newer release and auto-installs once", async () => {
   }
 })
 
-test("createUpdater never overwrites a git/local-plugins development install", async () => {
+test("createUpdater never overwrites a git checkout, but allows a plain release folder", async () => {
+  assert.equal(isDevInstall(path.join(os.tmpdir(), "local-plugins", "opencode-limits-go")), false)
   const tmp = await mkdtemp(path.join(os.tmpdir(), "opencode-limits-go-dev-"))
   try {
     await mkdir(path.join(tmp, ".git"), { recursive: true })
