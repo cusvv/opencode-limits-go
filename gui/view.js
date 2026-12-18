@@ -340,6 +340,7 @@ function createViews(deps) {
                             help: t("limits.toggleRowHint"),
                             cursor: "pointer",
                             opacity: isVisible ? 0.85 : 0.35,
+                            w: 40,
                             px: 2,
                             py: 2,
                             onPress: () => {
