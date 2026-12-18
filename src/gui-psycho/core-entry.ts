@@ -1,7 +1,10 @@
 // Bundled into gui/core.js: the pure domain/presentation code shared by server, TUI, and the Psychoscript GUI.
 export {
   accountKey,
+  buildDailyHistory,
   buildSparklinePoints,
+  buildUsageHeatmap,
+  detectUsageResets,
   emptyCard,
   estimateWindowPace,
   filterStripRows,
@@ -13,10 +16,13 @@ export {
   selectStripRows,
   shouldHideStrip,
   summarizeStatsByProvider,
+  tightestRow,
+  windowBudget,
   windowElapsedRatio,
   windowVerdict,
 } from "../core/index.ts"
 export {
+  budgetText,
   cardErrorText,
   cardText,
   displayPercent,

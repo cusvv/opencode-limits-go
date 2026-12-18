@@ -2,6 +2,7 @@ import {
   CodedError,
   type LimitCard,
   type LimitRow,
+  type UsageSnapshot,
   errorText,
   nextResetDelayMs,
   parseUsage,
@@ -91,6 +92,7 @@ export type LimitsService = {
   status(input: unknown, options?: { signal?: AbortSignal }): Promise<LimitCard>
   getPrefs(): Promise<PrefsView>
   setPrefs(input: unknown): Promise<PrefsView>
+  history(): Promise<{ snapshots: UsageSnapshot[] }>
   updateStatus(input: unknown): Promise<UpdateStatus>
   installUpdate(): Promise<InstallResult>
   setUpdateConfig(input: unknown): Promise<{ autoUpdate: boolean }>
@@ -449,6 +451,11 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
     return { ...next, autoUpdate }
   }
 
+  async function historyView(): Promise<{ snapshots: UsageSnapshot[] }> {
+    await init()
+    return { snapshots: history.get().snapshots }
+  }
+
   async function updateStatus(input: unknown): Promise<UpdateStatus> {
     await init()
     const parsed = inputRecord(input)
@@ -600,6 +607,7 @@ export function createLimitsService(deps: LimitsServiceDeps): LimitsService {
     status,
     getPrefs,
     setPrefs,
+    history: historyView,
     updateStatus,
     installUpdate,
     setUpdateConfig,

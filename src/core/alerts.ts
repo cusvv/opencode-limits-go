@@ -1,14 +1,31 @@
-import { type LimitRow, type UsageSnapshot, rowWindowKey } from "./types.ts"
+import { type LimitRow, type UsageSnapshot, type WindowKey, rowWindowKey } from "./types.ts"
+
+export type AlertThresholds = Partial<Record<WindowKey, number>>
+
+export function inQuietHours(now: number, startHour: number, endHour: number): boolean {
+  const start = Math.trunc(startHour)
+  const end = Math.trunc(endHour)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return false
+  const hour = new Date(now).getHours()
+  return start < end ? hour >= start && hour < end : hour >= start || hour < end
+}
 
 // Track the highest threshold seen per window so notifications fire once per crossing and reset after drop.
-export function newAlerts(rows: LimitRow[], notified: Map<string, number>, warnThreshold = 80): LimitRow[] {
-  const thresholds = warnThreshold > 0 && warnThreshold < 100 ? [warnThreshold, 100] : [100]
+export function newAlerts(
+  rows: LimitRow[],
+  notified: Map<string, number>,
+  warnThreshold = 80,
+  thresholds?: AlertThresholds,
+): LimitRow[] {
   const alerts: LimitRow[] = []
   for (const row of rows) {
     const id = row.key ?? row.label
+    const key = rowWindowKey(row)
+    const perWindow = key && thresholds?.[key] !== undefined ? thresholds[key]! : warnThreshold
+    const levels = perWindow > 0 && perWindow < 100 ? [perWindow, 100] : [100]
     // A `limited` window is at 100% for alerting even if the reported percent lags behind.
     const effectiveUsed = row.status === "limited" ? Math.max(100, row.used) : row.used
-    const level = thresholds.filter((t) => effectiveUsed >= t).pop() ?? 0
+    const level = levels.filter((t) => effectiveUsed >= t).pop() ?? 0
     if (level > (notified.get(id) ?? 0)) alerts.push(row)
     notified.set(id, level)
   }

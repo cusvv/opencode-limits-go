@@ -45,6 +45,24 @@ module.exports = plugin.defineWindow((ctx) => {
         renderActions: (view) => views.renderSettingsActions(view),
     })
 
+    ctx.AddPanel({
+        id: "analytics",
+        title: state.t("analytics.title"),
+        description: state.t("analytics.description"),
+        icon: "status",
+        order: 50,
+        width: 360,
+        tabTitle: () => state.t("analytics.title"),
+        mobile: {
+            title: state.t("analytics.title"),
+            order: 50,
+            kind: "drawer",
+            icon: "status",
+        },
+        onFocus: () => state.openAnalytics(),
+        render: (view, props) => views.renderAnalyticsPanel(view, props),
+    })
+
     ctx.AddSlot({
         id: "strip-bottom",
         at: "window.bottom",
@@ -65,4 +83,39 @@ module.exports = plugin.defineWindow((ctx) => {
         order: 30,
         render: (view, props) => views.renderStripSlot(view, "titlebar", props),
     })
+
+    const models = ctx.GetService("Models")
+    function syncModelPicker() {
+        if (state.guiPrefs().showModelPicker === false) {
+            models.SetGoUsage(undefined)
+            models.SetBadges([])
+            return
+        }
+        const card = state.card()
+        const usage = card && card.ok ? fmt.modelPickerUsage(card) : null
+        models.SetGoUsage(usage || undefined)
+        if (!usage) {
+            models.SetBadges([])
+            return
+        }
+        const badge = fmt.modelPickerBadge(card, state.sharedPrefs(), state.lang(), Date.now())
+        if (!badge) {
+            models.SetBadges([])
+            return
+        }
+        const catalog = models.List()
+        models.SetBadges(
+            catalog
+                .filter((model) => model.providerId === "opencode-go")
+                .map((model) => ({
+                    providerId: model.providerId,
+                    modelId: model.modelId,
+                    label: badge.label,
+                    critical: badge.critical,
+                })),
+        )
+    }
+    state.signal.Connect(syncModelPicker)
+    models.Changed.Connect(syncModelPicker)
+    syncModelPicker()
 })

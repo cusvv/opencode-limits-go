@@ -21,10 +21,14 @@ __export(core_entry_exports, {
   GUI_I18N: () => GUI_I18N,
   SHARED_PREFS_DEFAULTS: () => SHARED_PREFS_DEFAULTS,
   accountKey: () => accountKey,
+  budgetText: () => budgetText,
+  buildDailyHistory: () => buildDailyHistory,
   buildSparklinePoints: () => buildSparklinePoints,
+  buildUsageHeatmap: () => buildUsageHeatmap,
   cardErrorText: () => cardErrorText,
   cardText: () => cardText,
   createAlertState: () => createAlertState,
+  detectUsageResets: () => detectUsageResets,
   displayPercent: () => displayPercent,
   emptyCard: () => emptyCard,
   estimateWindowPace: () => estimateWindowPace,
@@ -49,6 +53,8 @@ __export(core_entry_exports, {
   sourceLabel: () => sourceLabel,
   span: () => span,
   summarizeStatsByProvider: () => summarizeStatsByProvider,
+  tightestRow: () => tightestRow,
+  windowBudget: () => windowBudget,
   windowElapsedRatio: () => windowElapsedRatio,
   windowLabel: () => windowLabel,
   windowVerdict: () => windowVerdict,
@@ -185,7 +191,11 @@ var MIN_RESET_MS = Date.parse("2000-01-01T00:00:00Z");
 var MAX_RESET_AHEAD_MS = 10 * 366 * 864e5;
 
 // src/core/pace.ts
+var HISTORY_RETENTION_MS = 40 * 864e5;
 var MIN_HISTORY_INTERVAL_MS = 5 * 6e4;
+var RECENT_FULL_MS = 24 * 36e5;
+var HOURLY_CUTOFF_MS = 8 * 864e5;
+var SIX_HOURS_MS = 6 * 36e5;
 function recentWindowDelta(history, key, currentUsed, now = Date.now(), targetSpanMs = 36e5, resetsAtMs) {
   if (!history?.length) return null;
   const minAgeMs = 15 * 6e4;
@@ -392,14 +402,142 @@ function buildSparklinePoints(snapshots, key = "rolling", width = 240, height = 
   return { polyline, area, min: minV, max: maxV, count: pts.length };
 }
 
+// src/core/budget.ts
+var HOUR_MS = 36e5;
+var DAY_MS = 864e5;
+function windowBudget(row, now = Date.now(), history) {
+  const key = rowWindowKey(row);
+  const resetsAtMs = row.resetsAtMs ?? 0;
+  if (!key || resetsAtMs <= now) return null;
+  const remainingMs = resetsAtMs - now;
+  const label = WINDOW_BY_KEY.get(key)?.label ?? row.label;
+  const unit = key === "rolling" ? "hour" : "day";
+  const unitMs = unit === "hour" ? HOUR_MS : DAY_MS;
+  const exhausted = row.used >= 100 || row.status === "limited";
+  const remainingPct = exhausted ? 0 : Math.max(0, 100 - Math.min(100, row.used));
+  const unitsLeft = Math.max(remainingMs / unitMs, 1 / 60);
+  const allowedPerUnit = exhausted ? 0 : remainingPct / unitsLeft;
+  const pace = estimateWindowPace(row, now, history);
+  const projectedPct = exhausted ? Math.max(100, row.used) : pace ? pace.projectedPct : Math.round(row.used);
+  const currentPerUnit = !exhausted && pace && pace.elapsedRatio >= 0.01 ? Math.round(pace.projectedPct * unitMs / WINDOW_DURATION_MS[key] * 10) / 10 : null;
+  const overByPct = currentPerUnit !== null && allowedPerUnit > 0.05 ? Math.max(0, Math.round((currentPerUnit / allowedPerUnit - 1) * 100)) : 0;
+  const status = exhausted ? "exhausted" : currentPerUnit !== null && (projectedPct > 100 || overByPct > 5) ? "over" : currentPerUnit !== null && (projectedPct >= 90 || overByPct > 0) ? "tight" : "ok";
+  return {
+    key,
+    label,
+    unit,
+    remainingMs,
+    remainingPct,
+    allowedPerUnit,
+    currentPerUnit,
+    projectedPct,
+    overByPct,
+    status
+  };
+}
+
+// src/core/analytics.ts
+var DAY_MS2 = 864e5;
+var HOUR_MS2 = 36e5;
+var WINDOW_KEYS = ["rolling", "weekly", "monthly"];
+function sortedSnapshots(snapshots) {
+  return snapshots.filter((s) => s && typeof s.at === "number" && Number.isFinite(s.at)).slice().sort((a, b) => a.at - b.at);
+}
+function detectUsageResets(snapshots) {
+  const sorted = sortedSnapshots(snapshots);
+  const events = [];
+  const lastReset = /* @__PURE__ */ new Map();
+  const lastUsed = /* @__PURE__ */ new Map();
+  for (const snap of sorted) {
+    for (const key of WINDOW_KEYS) {
+      const value = snap[key];
+      const resetAt = snap.resets?.[key];
+      let resetHere = false;
+      if (typeof resetAt === "number" && Number.isFinite(resetAt)) {
+        const prevReset = lastReset.get(key);
+        if (prevReset !== void 0 && prevReset !== resetAt) resetHere = true;
+        lastReset.set(key, resetAt);
+      }
+      if (!resetHere && typeof value === "number" && Number.isFinite(value)) {
+        const prevUsed = lastUsed.get(key);
+        if (prevUsed !== void 0 && prevUsed - value >= 15) resetHere = true;
+      }
+      if (resetHere) events.push({ at: snap.at, key });
+      if (typeof value === "number" && Number.isFinite(value)) lastUsed.set(key, value);
+    }
+  }
+  return events.sort((a, b) => a.at - b.at);
+}
+function buildDailyHistory(snapshots, days = 14, now = Date.now()) {
+  const count = Math.min(40, Math.max(1, Math.trunc(days)));
+  const sorted = sortedSnapshots(snapshots);
+  const resets = detectUsageResets(sorted);
+  const today = new Date(now);
+  const out = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const startDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i + 1);
+    const start = startDate.getTime();
+    const end = endDate.getTime();
+    const day = { at: start, rolling: 0, weekly: 0, monthly: 0, resetKeys: [] };
+    for (const snap of sorted) {
+      if (snap.at < start || snap.at >= end) continue;
+      for (const key of WINDOW_KEYS) {
+        const value = snap[key];
+        if (typeof value === "number" && Number.isFinite(value) && value > day[key]) day[key] = value;
+      }
+    }
+    for (const event of resets) {
+      if (event.at >= start && event.at < end && !day.resetKeys.includes(event.key)) day.resetKeys.push(event.key);
+    }
+    out.push(day);
+  }
+  return out;
+}
+function buildUsageHeatmap(snapshots, now = Date.now(), days = 28) {
+  const span2 = Math.min(40, Math.max(1, Math.trunc(days)));
+  const cutoff = now - span2 * DAY_MS2;
+  const sorted = sortedSnapshots(snapshots).filter((s) => s.at >= cutoff && s.at <= now);
+  const cells = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+  let max = 0;
+  let total = 0;
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    if (curr.at - prev.at > 24 * HOUR_MS2) continue;
+    if (typeof prev.rolling !== "number" || typeof curr.rolling !== "number") continue;
+    const prevReset = prev.resets?.rolling;
+    const currReset = curr.resets?.rolling;
+    if (typeof prevReset === "number" && typeof currReset === "number" && prevReset !== currReset) continue;
+    const delta = curr.rolling - prev.rolling;
+    if (delta <= 0 || delta > 60) continue;
+    const date = new Date(curr.at);
+    const row = (date.getDay() + 6) % 7;
+    const hour = date.getHours();
+    cells[row][hour] += delta;
+    if (cells[row][hour] > max) max = cells[row][hour];
+    total += delta;
+  }
+  return { cells, max, total };
+}
+
 // src/core/alerts.ts
-function newAlerts(rows, notified, warnThreshold = 80) {
-  const thresholds = warnThreshold > 0 && warnThreshold < 100 ? [warnThreshold, 100] : [100];
+function inQuietHours(now, startHour, endHour) {
+  const start = Math.trunc(startHour);
+  const end = Math.trunc(endHour);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return false;
+  const hour = new Date(now).getHours();
+  return start < end ? hour >= start && hour < end : hour >= start || hour < end;
+}
+function newAlerts(rows, notified, warnThreshold = 80, thresholds) {
   const alerts = [];
   for (const row of rows) {
     const id = row.key ?? row.label;
+    const key = rowWindowKey(row);
+    const perWindow = key && thresholds?.[key] !== void 0 ? thresholds[key] : warnThreshold;
+    const levels = perWindow > 0 && perWindow < 100 ? [perWindow, 100] : [100];
     const effectiveUsed = row.status === "limited" ? Math.max(100, row.used) : row.used;
-    const level = thresholds.filter((t) => effectiveUsed >= t).pop() ?? 0;
+    const level = levels.filter((t) => effectiveUsed >= t).pop() ?? 0;
     if (level > (notified.get(id) ?? 0)) alerts.push(row);
     notified.set(id, level);
   }
@@ -479,6 +617,11 @@ var en = {
   "pace.comfortable": "Pace ({{label}}): comfortable (~{{projected}}% by reset)",
   "pace.mayRunOut": "Pace ({{label}}): projected ~{{projected}}% by reset \u2014 the limit may run out",
   "pace.steady": "Pace ({{label}}): steady (~{{projected}}% by reset)",
+  "budget.line": "Budget ({{label}}): safe {{allowed}}%{{unit}}, now {{current}}%{{unit}}, projected {{projected}}% by reset{{over}}",
+  "budget.lineNoPace": "Budget ({{label}}): safe {{allowed}}%{{unit}}, projected {{projected}}% by reset",
+  "budget.over": ", over budget by {{pct}}%",
+  "budget.hour": "/h",
+  "budget.day": "/d",
   "tight.atRisk": "At risk: {{label}} \u2014 {{used}}%, {{left}}% left{{suffix}}",
   "tight.passedSuffix": " ({{text}})",
   "tight.pendingSuffix": ", resets in {{text}}",
@@ -545,6 +688,11 @@ var ru = {
   "pace.comfortable": "\u0422\u0435\u043C\u043F ({{label}}): \u0441\u043F\u043E\u043A\u043E\u0439\u043D\u044B\u0439 (~{{projected}}% \u043A \u0441\u0431\u0440\u043E\u0441\u0443)",
   "pace.mayRunOut": "\u0422\u0435\u043C\u043F ({{label}}): \u043A \u0441\u0431\u0440\u043E\u0441\u0443 \u043E\u0436\u0438\u0434\u0430\u0435\u0442\u0441\u044F ~{{projected}}% \u2014 \u043B\u0438\u043C\u0438\u0442 \u043C\u043E\u0436\u0435\u0442 \u043A\u043E\u043D\u0447\u0438\u0442\u044C\u0441\u044F",
   "pace.steady": "\u0422\u0435\u043C\u043F ({{label}}): \u0440\u043E\u0432\u043D\u044B\u0439 (~{{projected}}% \u043A \u0441\u0431\u0440\u043E\u0441\u0443)",
+  "budget.line": "\u0411\u044E\u0434\u0436\u0435\u0442 ({{label}}): \u043C\u043E\u0436\u043D\u043E {{allowed}}%{{unit}}, \u0441\u0435\u0439\u0447\u0430\u0441 {{current}}%{{unit}}, \u043F\u0440\u043E\u0433\u043D\u043E\u0437 {{projected}}% \u043A \u0441\u0431\u0440\u043E\u0441\u0443{{over}}",
+  "budget.lineNoPace": "\u0411\u044E\u0434\u0436\u0435\u0442 ({{label}}): \u043C\u043E\u0436\u043D\u043E {{allowed}}%{{unit}}, \u043F\u0440\u043E\u0433\u043D\u043E\u0437 {{projected}}% \u043A \u0441\u0431\u0440\u043E\u0441\u0443",
+  "budget.over": ", \u043F\u0435\u0440\u0435\u0440\u0430\u0441\u0445\u043E\u0434 \u043D\u0430 {{pct}}%",
+  "budget.hour": "/\u0447",
+  "budget.day": "/\u0434",
   "tight.atRisk": "\u0420\u0438\u0441\u043A: {{label}} \u2014 {{used}}%, \u0437\u0430\u043F\u0430\u0441 {{left}}%{{suffix}}",
   "tight.passedSuffix": " ({{text}})",
   "tight.pendingSuffix": ", \u0441\u0431\u0440\u043E\u0441 \u0447\u0435\u0440\u0435\u0437 {{text}}",
@@ -818,6 +966,30 @@ function paceSummaryText(summary, lang = "en") {
   }
   return message(lang, "pace.steady", { label, projected: summary.projectedPct });
 }
+function budgetNumber(value) {
+  return value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
+}
+function budgetText(budget, lang = "en") {
+  const label = windowLabelForKey(budget.key, lang);
+  const unit = message(lang, budget.unit === "hour" ? "budget.hour" : "budget.day");
+  const over = budget.overByPct > 0 ? message(lang, "budget.over", { pct: budget.overByPct }) : "";
+  if (budget.currentPerUnit === null) {
+    return message(lang, "budget.lineNoPace", {
+      label,
+      allowed: budgetNumber(budget.allowedPerUnit),
+      unit,
+      projected: budget.projectedPct
+    });
+  }
+  return message(lang, "budget.line", {
+    label,
+    allowed: budgetNumber(budget.allowedPerUnit),
+    current: budgetNumber(budget.currentPerUnit),
+    unit,
+    projected: budget.projectedPct,
+    over
+  });
+}
 
 // src/ui-state/alerts.ts
 var ALERT_STATE_VERSION = 1;
@@ -865,10 +1037,20 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
   let spikeAt = changedAccount ? 0 : state.spikeAt;
   let systemAt = changedAccount ? void 0 : state.systemAt;
   const notifications = [];
-  for (const row of newAlerts(card.rows, notified, prefs.warnThreshold)) {
+  const thresholds = {};
+  if (typeof prefs.warnRolling === "number") thresholds.rolling = prefs.warnRolling;
+  if (typeof prefs.warnWeekly === "number") thresholds.weekly = prefs.warnWeekly;
+  if (typeof prefs.warnMonthly === "number") thresholds.monthly = prefs.warnMonthly;
+  const alertThreshold = prefs.alertThreshold !== false;
+  const alertReset = prefs.alertReset !== false;
+  const alertTight = prefs.alertTight !== false;
+  const alertSpike = prefs.alertSpike !== false;
+  const quiet = prefs.quietEnabled === true && inQuietHours(now, prefs.quietStart ?? 22, prefs.quietEnd ?? 8);
+  for (const row of newAlerts(card.rows, notified, prefs.warnThreshold, thresholds)) {
+    if (!alertThreshold) continue;
     const exhaustedNow = row.used >= 100 || row.status === "limited";
     let attention = false;
-    if (prefs.systemNotifications && exhaustedNow) {
+    if (prefs.systemNotifications && exhaustedNow && !quiet) {
       if (systemAt === void 0 || now - systemAt >= SYSTEM_NOTIFY_INTERVAL_MS) {
         attention = true;
         systemAt = now;
@@ -882,6 +1064,7 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
     });
   }
   for (const row of recoveredAlerts(card.rows, exhausted)) {
+    if (!alertReset) continue;
     notifications.push({
       kind: "reset",
       variant: "success",
@@ -896,18 +1079,21 @@ function reduceAlerts(state, card, prefs, now = Date.now()) {
     const signature = String(row.resetsAtMs ?? 0);
     if (risk[id] === signature) continue;
     risk[id] = signature;
+    if (!alertTight) continue;
     notifications.push({ kind: "tight", variant: "warning", text: windowVerdictText(verdict, prefs.lang), attention: false });
   }
   if (prefs.burnSpikePct > 0 && now - spikeAt > SPIKE_INTERVAL_MS) {
     const spike = detectBurnSpike(card.rows, card.snapshots, prefs.burnSpikePct, now);
     if (spike) {
       spikeAt = now;
-      notifications.push({
-        kind: "spike",
-        variant: "warning",
-        text: burnSpikeMessage(spike, prefs.lang),
-        attention: false
-      });
+      if (alertSpike) {
+        notifications.push({
+          kind: "spike",
+          variant: "warning",
+          text: burnSpikeMessage(spike, prefs.lang),
+          attention: false
+        });
+      }
     }
   }
   const next = {
@@ -963,6 +1149,32 @@ var GUI_I18N = {
     "limits.errorAuthHint": "Run `opencode auth login` or set `OPENCODE_API_KEY`, then click Retry.",
     "limits.noServer": "cannot reach plugin server",
     "limits.failed": "Failed to load limits",
+    "limits.budgetTitle": "Budget to reset",
+    "analytics.title": "Go analytics",
+    "analytics.description": "History, reset markers, burn heatmap, and model spend",
+    "analytics.refresh": "Refresh",
+    "analytics.loading": "Loading history\u2026",
+    "analytics.empty": "History builds up as the plugin refreshes. Check back after a few polls.",
+    "analytics.budgetTitle": "Budget to reset",
+    "analytics.historyTitle": "Usage history (last 14 days)",
+    "analytics.resetMarkers": "Reset markers:",
+    "analytics.noResets": "No resets recorded in this period",
+    "analytics.heatmapTitle": "Burn heatmap (last 28 days)",
+    "analytics.heatmapHint": "Rows are weekdays, columns are local hours; color shows 5h usage growth.",
+    "analytics.heatmapTotal": "Total 5h growth: +{{total}}%",
+    "analytics.heatmapEmpty": "No burn deltas yet",
+    "analytics.today": "Today",
+    "analytics.week": "Last 7 days",
+    "analytics.modelsTitle": "Models (today & 7 days)",
+    "analytics.tokens": "tok",
+    "analytics.noModels": "No model stats yet",
+    "analytics.weekday.0": "Mon",
+    "analytics.weekday.1": "Tue",
+    "analytics.weekday.2": "Wed",
+    "analytics.weekday.3": "Thu",
+    "analytics.weekday.4": "Fri",
+    "analytics.weekday.5": "Sat",
+    "analytics.weekday.6": "Sun",
     "settings.title": "OpenCode Go limits",
     "settings.description": "Customize the strip, dialog, alerts, language, and updates",
     "settings.section.strip": "Status strip",
@@ -976,6 +1188,11 @@ var GUI_I18N = {
     "settings.placement.top": "Session header",
     "settings.placement.titlebar": "Titlebar",
     "settings.placement.none": "Hidden (command only)",
+    "settings.titlebarCompact.title": "Titlebar detail",
+    "settings.titlebarCompact.description": "What to show when the widget is in the window titlebar",
+    "settings.titlebarCompact.full": "Full strip",
+    "settings.titlebarCompact.tightest": "Tightest window only",
+    "settings.titlebarCompact.percent": "Percentages only",
     "settings.preview.label": "Preview",
     "settings.presets.title": "Quick presets",
     "settings.presets.standard": "Standard",
@@ -1041,16 +1258,38 @@ var GUI_I18N = {
     "settings.identity.hidden": "Hide account",
     "settings.dialogPace.title": "Show pace summary banner",
     "settings.dialogPace.description": "Display projected usage & time-to-full card",
+    "settings.dialogBudget.title": "Show budget to reset",
+    "settings.dialogBudget.description": "Safe hourly/daily spend, current pace, and projected usage by reset",
     "settings.dialogSparkline.title": "Show 5h trend sparkline",
     "settings.dialogSparkline.description": "Mini chart of recent 5h usage snapshots",
     "settings.zenStats.title": "Show Zen & today's spend",
     "settings.zenStats.description": "Show OpenCode Zen cost, budgets, and top models today",
     "settings.dialogSource.title": "Show auth source footer",
     "settings.dialogSource.description": "Display credential source & check time at bottom of dialog",
+    "settings.modelPicker.title": "Show limits in model picker",
+    "settings.modelPicker.description": "Publish Go usage to the model picker header and badge Go models (Desktop)",
     "settings.alerts.title": "Threshold alerts",
     "settings.alerts.description": "Toast on warning, 100%, and when quota resets",
     "settings.systemNotify.title": "System notifications",
     "settings.systemNotify.description": "OS notification for 100% quota only, max once per 10 min. Off by default",
+    "settings.alertThreshold.title": "Threshold alerts",
+    "settings.alertThreshold.description": "Toast when a window crosses its warning threshold or reaches 100%",
+    "settings.alertReset.title": "Reset alerts",
+    "settings.alertReset.description": "Toast when a quota window resets and recovers",
+    "settings.alertTight.title": "Risk alerts",
+    "settings.alertTight.description": "Toast when current pace will not last until reset",
+    "settings.alertSpike.title": "Fast-burn alerts",
+    "settings.alertSpike.description": "Toast when 5h usage jumps quickly",
+    "settings.thresholdRolling.title": "5h warning threshold",
+    "settings.thresholdRolling.description": "Toast threshold & yellow bar highlight for the 5h window (shared with TUI)",
+    "settings.thresholdWeekly.title": "1w warning threshold",
+    "settings.thresholdWeekly.description": "Toast threshold & yellow bar highlight for the weekly window (shared with TUI)",
+    "settings.thresholdMonthly.title": "1m warning threshold",
+    "settings.thresholdMonthly.description": "Toast threshold & yellow bar highlight for the monthly window (shared with TUI)",
+    "settings.quiet.title": "Quiet hours",
+    "settings.quiet.description": "Suppress system notifications during quiet hours; in-app toasts stay on",
+    "settings.quietStart.title": "Quiet hours start",
+    "settings.quietEnd.title": "Quiet hours end",
     "settings.threshold.title": "Warning threshold",
     "settings.threshold.description": "Toast alert threshold & yellow bar highlight (shared with TUI)",
     "settings.threshold.50": "50% and 100%",
@@ -1143,6 +1382,32 @@ var GUI_I18N = {
     "limits.errorAuthHint": "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u0435 `opencode auth login` \u0438\u043B\u0438 \u0437\u0430\u0434\u0430\u0439\u0442\u0435 `OPENCODE_API_KEY`, \u0437\u0430\u0442\u0435\u043C \u043D\u0430\u0436\u043C\u0438\u0442\u0435 \xAB\u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C\xBB.",
     "limits.noServer": "\u043D\u0435\u0442 \u0441\u0432\u044F\u0437\u0438 \u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u043E\u043C \u043F\u043B\u0430\u0433\u0438\u043D\u0430",
     "limits.failed": "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u043B\u0438\u043C\u0438\u0442\u044B",
+    "limits.budgetTitle": "\u0411\u044E\u0434\u0436\u0435\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
+    "analytics.title": "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430 Go",
+    "analytics.description": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F, \u043E\u0442\u043C\u0435\u0442\u043A\u0438 \u0441\u0431\u0440\u043E\u0441\u043E\u0432, \u0442\u0435\u043F\u043B\u043E\u043A\u0430\u0440\u0442\u0430 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 \u0438 \u0442\u0440\u0430\u0442\u044B \u043F\u043E \u043C\u043E\u0434\u0435\u043B\u044F\u043C",
+    "analytics.refresh": "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C",
+    "analytics.loading": "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 \u0438\u0441\u0442\u043E\u0440\u0438\u0438\u2026",
+    "analytics.empty": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F \u043D\u0430\u043A\u0430\u043F\u043B\u0438\u0432\u0430\u0435\u0442\u0441\u044F \u043F\u043E \u043C\u0435\u0440\u0435 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0439 \u043F\u043B\u0430\u0433\u0438\u043D\u0430. \u0417\u0430\u0433\u043B\u044F\u043D\u0438\u0442\u0435 \u043F\u043E\u0441\u043B\u0435 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u0438\u0445 \u043E\u043F\u0440\u043E\u0441\u043E\u0432.",
+    "analytics.budgetTitle": "\u0411\u044E\u0434\u0436\u0435\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
+    "analytics.historyTitle": "\u0418\u0441\u0442\u043E\u0440\u0438\u044F \u0440\u0430\u0441\u0445\u043E\u0434\u0430 (14 \u0434\u043D\u0435\u0439)",
+    "analytics.resetMarkers": "\u041E\u0442\u043C\u0435\u0442\u043A\u0438 \u0441\u0431\u0440\u043E\u0441\u043E\u0432:",
+    "analytics.noResets": "\u0417\u0430 \u044D\u0442\u043E\u0442 \u043F\u0435\u0440\u0438\u043E\u0434 \u0441\u0431\u0440\u043E\u0441\u043E\u0432 \u043D\u0435\u0442",
+    "analytics.heatmapTitle": "\u0422\u0435\u043F\u043B\u043E\u043A\u0430\u0440\u0442\u0430 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 (28 \u0434\u043D\u0435\u0439)",
+    "analytics.heatmapHint": "\u0421\u0442\u0440\u043E\u043A\u0438 \u2014 \u0434\u043D\u0438 \u043D\u0435\u0434\u0435\u043B\u0438, \u0441\u0442\u043E\u043B\u0431\u0446\u044B \u2014 \u0447\u0430\u0441\u044B \u043F\u043E \u043C\u0435\u0441\u0442\u043D\u043E\u043C\u0443 \u0432\u0440\u0435\u043C\u0435\u043D\u0438; \u0446\u0432\u0435\u0442 \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0435\u0442 \u0440\u043E\u0441\u0442 5\u0447.",
+    "analytics.heatmapTotal": "\u0421\u0443\u043C\u043C\u0430\u0440\u043D\u044B\u0439 \u0440\u043E\u0441\u0442 5\u0447: +{{total}}%",
+    "analytics.heatmapEmpty": "\u041F\u043E\u043A\u0430 \u043D\u0435\u0442 \u043F\u0440\u0438\u0440\u043E\u0441\u0442\u043E\u0432 \u0440\u0430\u0441\u0445\u043E\u0434\u0430",
+    "analytics.today": "\u0421\u0435\u0433\u043E\u0434\u043D\u044F",
+    "analytics.week": "7 \u0434\u043D\u0435\u0439",
+    "analytics.modelsTitle": "\u041C\u043E\u0434\u0435\u043B\u0438 (\u0441\u0435\u0433\u043E\u0434\u043D\u044F \u0438 7 \u0434\u043D\u0435\u0439)",
+    "analytics.tokens": "\u0442\u043E\u043A.",
+    "analytics.noModels": "\u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043A\u0438 \u043F\u043E \u043C\u043E\u0434\u0435\u043B\u044F\u043C \u043F\u043E\u043A\u0430 \u043D\u0435\u0442",
+    "analytics.weekday.0": "\u041F\u043D",
+    "analytics.weekday.1": "\u0412\u0442",
+    "analytics.weekday.2": "\u0421\u0440",
+    "analytics.weekday.3": "\u0427\u0442",
+    "analytics.weekday.4": "\u041F\u0442",
+    "analytics.weekday.5": "\u0421\u0431",
+    "analytics.weekday.6": "\u0412\u0441",
     "settings.title": "\u041B\u0438\u043C\u0438\u0442\u044B OpenCode Go",
     "settings.description": "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u043F\u043E\u043B\u043E\u0441\u043A\u0438, \u0434\u0438\u0430\u043B\u043E\u0433\u0430, \u0443\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u0439, \u044F\u0437\u044B\u043A\u0430 \u0438 \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0439",
     "settings.section.strip": "\u041F\u043E\u043B\u043E\u0441\u043A\u0430 \u0441\u0442\u0430\u0442\u0443\u0441\u0430",
@@ -1156,6 +1421,11 @@ var GUI_I18N = {
     "settings.placement.top": "\u0428\u0430\u043F\u043A\u0430 \u0441\u0435\u0441\u0441\u0438\u0438",
     "settings.placement.titlebar": "\u0422\u0438\u0442\u043B\u0431\u0430\u0440",
     "settings.placement.none": "\u0421\u043A\u0440\u044B\u0442\u043E (\u0442\u043E\u043B\u044C\u043A\u043E /limits)",
+    "settings.titlebarCompact.title": "\u0414\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044F \u0432 \u0442\u0438\u0442\u043B\u0431\u0430\u0440\u0435",
+    "settings.titlebarCompact.description": "\u0427\u0442\u043E \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C, \u043A\u043E\u0433\u0434\u0430 \u0432\u0438\u0434\u0436\u0435\u0442 \u043D\u0430\u0445\u043E\u0434\u0438\u0442\u0441\u044F \u0432 \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0435 \u043E\u043A\u043D\u0430",
+    "settings.titlebarCompact.full": "\u0412\u0441\u044F \u043F\u043E\u043B\u043E\u0441\u043A\u0430",
+    "settings.titlebarCompact.tightest": "\u0422\u043E\u043B\u044C\u043A\u043E \u0441\u0430\u043C\u043E\u0435 \u0443\u0437\u043A\u043E\u0435 \u043E\u043A\u043D\u043E",
+    "settings.titlebarCompact.percent": "\u0422\u043E\u043B\u044C\u043A\u043E \u043F\u0440\u043E\u0446\u0435\u043D\u0442\u044B",
     "settings.preview.label": "\u041F\u0440\u0435\u0434\u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440",
     "settings.presets.title": "\u0411\u044B\u0441\u0442\u0440\u044B\u0435 \u043F\u0440\u0435\u0441\u0435\u0442\u044B",
     "settings.presets.standard": "\u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442",
@@ -1221,16 +1491,38 @@ var GUI_I18N = {
     "settings.identity.hidden": "\u0421\u043A\u0440\u044B\u0442\u044C \u0430\u043A\u043A\u0430\u0443\u043D\u0442",
     "settings.dialogPace.title": "\u0411\u043B\u043E\u043A \u043E\u0446\u0435\u043D\u043A\u0438 \u0442\u0435\u043C\u043F\u0430",
     "settings.dialogPace.description": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u043F\u0440\u043E\u0433\u043D\u043E\u0437 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 \u0438 \u0437\u0430\u043F\u0430\u0441 \u043F\u043E \u0432\u0440\u0435\u043C\u0435\u043D\u0438",
+    "settings.dialogBudget.title": "\u0411\u044E\u0434\u0436\u0435\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
+    "settings.dialogBudget.description": "\u0411\u0435\u0437\u043E\u043F\u0430\u0441\u043D\u044B\u0439 \u0440\u0430\u0441\u0445\u043E\u0434 \u0432 \u0447\u0430\u0441/\u0434\u0435\u043D\u044C, \u0442\u0435\u043A\u0443\u0449\u0438\u0439 \u0442\u0435\u043C\u043F \u0438 \u043F\u0440\u043E\u0433\u043D\u043E\u0437 \u043A \u0441\u0431\u0440\u043E\u0441\u0443",
     "settings.dialogSparkline.title": "\u0421\u043F\u0430\u0440\u043A\u043B\u0430\u0439\u043D \u0442\u0440\u0435\u043D\u0434\u0430 5\u0447",
     "settings.dialogSparkline.description": "\u041C\u0438\u043D\u0438-\u0433\u0440\u0430\u0444\u0438\u043A \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0445 \u0437\u0430\u043C\u0435\u0440\u043E\u0432 5\u0447 \u043E\u043A\u043D\u0430",
     "settings.zenStats.title": "\u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043A\u0430 Zen \u0438 \u0437\u0430 \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
     "settings.zenStats.description": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u0442\u0440\u0430\u0442\u044B Zen, \u0431\u044E\u0434\u0436\u0435\u0442\u044B \u0438 \u0442\u043E\u043F-\u043C\u043E\u0434\u0435\u043B\u0438 \u0437\u0430 \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
     "settings.dialogSource.title": "\u0424\u0443\u0442\u0435\u0440 \u0441 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u043C \u0442\u043E\u043A\u0435\u043D\u0430",
     "settings.dialogSource.description": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u0441\u043F\u043E\u0441\u043E\u0431 \u0430\u0432\u0442\u043E\u0440\u0438\u0437\u0430\u0446\u0438\u0438 \u0438 \u0432\u0440\u0435\u043C\u044F \u0432\u043D\u0438\u0437\u0443 \u0434\u0438\u0430\u043B\u043E\u0433\u0430",
+    "settings.modelPicker.title": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u043B\u0438\u043C\u0438\u0442\u044B \u0432 \u0432\u044B\u0431\u043E\u0440\u0435 \u043C\u043E\u0434\u0435\u043B\u0438",
+    "settings.modelPicker.description": "\u041F\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0442\u044C \u0440\u0430\u0441\u0445\u043E\u0434 Go \u0432 \u0448\u0430\u043F\u043A\u0443 \u0432\u044B\u0431\u043E\u0440\u0430 \u043C\u043E\u0434\u0435\u043B\u0438 \u0438 \u043F\u043E\u043C\u0435\u0447\u0430\u0442\u044C \u043C\u043E\u0434\u0435\u043B\u0438 Go (Desktop)",
     "settings.alerts.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u043F\u043E\u0440\u043E\u0433\u0430\u0445",
     "settings.alerts.description": "\u0422\u043E\u0441\u0442 \u043F\u0440\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u0438\u0438, 100% \u0438 \u0441\u0431\u0440\u043E\u0441\u0435 \u043A\u0432\u043E\u0442\u044B",
     "settings.systemNotify.title": "\u0421\u0438\u0441\u0442\u0435\u043C\u043D\u044B\u0435 \u0443\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F",
     "settings.systemNotify.description": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u0435 \u041E\u0421 \u0442\u043E\u043B\u044C\u043A\u043E \u043F\u0440\u0438 100% \u043A\u0432\u043E\u0442\u044B, \u043D\u0435 \u0447\u0430\u0449\u0435 \u0440\u0430\u0437\u0430 \u0432 10 \u043C\u0438\u043D\u0443\u0442. \u041F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E \u0432\u044B\u043A\u043B",
+    "settings.alertThreshold.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u043F\u043E\u0440\u043E\u0433\u0430\u0445",
+    "settings.alertThreshold.description": "\u0422\u043E\u0441\u0442 \u043F\u0440\u0438 \u043F\u0435\u0440\u0435\u0441\u0435\u0447\u0435\u043D\u0438\u0438 \u043F\u043E\u0440\u043E\u0433\u0430 \u043E\u043A\u043D\u0430 \u0438\u043B\u0438 \u0434\u043E\u0441\u0442\u0438\u0436\u0435\u043D\u0438\u0438 100%",
+    "settings.alertReset.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u0441\u0431\u0440\u043E\u0441\u0435",
+    "settings.alertReset.description": "\u0422\u043E\u0441\u0442 \u043F\u0440\u0438 \u0441\u0431\u0440\u043E\u0441\u0435 \u043E\u043A\u043D\u0430 \u043A\u0432\u043E\u0442\u044B",
+    "settings.alertTight.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u0440\u0438\u0441\u043A\u0435",
+    "settings.alertTight.description": "\u0422\u043E\u0441\u0442, \u043A\u043E\u0433\u0434\u0430 \u0442\u0435\u043A\u0443\u0449\u0435\u0433\u043E \u0442\u0435\u043C\u043F\u0430 \u043D\u0435 \u0445\u0432\u0430\u0442\u0438\u0442 \u0434\u043E \u0441\u0431\u0440\u043E\u0441\u0430",
+    "settings.alertSpike.title": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u043E \u0432\u0441\u043F\u043B\u0435\u0441\u043A\u0435",
+    "settings.alertSpike.description": "\u0422\u043E\u0441\u0442 \u043F\u0440\u0438 \u0431\u044B\u0441\u0442\u0440\u043E\u043C \u0441\u043A\u0430\u0447\u043A\u0435 \u0440\u0430\u0441\u0445\u043E\u0434\u0430 5\u0447",
+    "settings.thresholdRolling.title": "\u041F\u043E\u0440\u043E\u0433 5\u0447",
+    "settings.thresholdRolling.description": "\u041F\u043E\u0440\u043E\u0433 \u0442\u043E\u0441\u0442\u0430 \u0438 \u0436\u0451\u043B\u0442\u043E\u0439 \u043F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0438 \u0434\u043B\u044F \u043E\u043A\u043D\u0430 5\u0447 (\u043E\u0431\u0449\u0435\u0435 \u0441 TUI)",
+    "settings.thresholdWeekly.title": "\u041F\u043E\u0440\u043E\u0433 1\u043D\u0435\u0434",
+    "settings.thresholdWeekly.description": "\u041F\u043E\u0440\u043E\u0433 \u0442\u043E\u0441\u0442\u0430 \u0438 \u0436\u0451\u043B\u0442\u043E\u0439 \u043F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0438 \u0434\u043B\u044F \u043D\u0435\u0434\u0435\u043B\u044C\u043D\u043E\u0433\u043E \u043E\u043A\u043D\u0430 (\u043E\u0431\u0449\u0435\u0435 \u0441 TUI)",
+    "settings.thresholdMonthly.title": "\u041F\u043E\u0440\u043E\u0433 1\u043C\u0435\u0441",
+    "settings.thresholdMonthly.description": "\u041F\u043E\u0440\u043E\u0433 \u0442\u043E\u0441\u0442\u0430 \u0438 \u0436\u0451\u043B\u0442\u043E\u0439 \u043F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0438 \u0434\u043B\u044F \u043C\u0435\u0441\u044F\u0447\u043D\u043E\u0433\u043E \u043E\u043A\u043D\u0430 (\u043E\u0431\u0449\u0435\u0435 \u0441 TUI)",
+    "settings.quiet.title": "\u0422\u0438\u0445\u0438\u0435 \u0447\u0430\u0441\u044B",
+    "settings.quiet.description": "\u041D\u0435 \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u0441\u0438\u0441\u0442\u0435\u043C\u043D\u044B\u0435 \u0443\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F \u0432 \u044D\u0442\u043E \u0432\u0440\u0435\u043C\u044F; \u0442\u043E\u0441\u0442\u044B \u0432 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0438 \u043E\u0441\u0442\u0430\u044E\u0442\u0441\u044F",
+    "settings.quietStart.title": "\u041D\u0430\u0447\u0430\u043B\u043E \u0442\u0438\u0445\u0438\u0445 \u0447\u0430\u0441\u043E\u0432",
+    "settings.quietEnd.title": "\u041A\u043E\u043D\u0435\u0446 \u0442\u0438\u0445\u0438\u0445 \u0447\u0430\u0441\u043E\u0432",
     "settings.threshold.title": "\u041F\u043E\u0440\u043E\u0433 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u0438\u044F",
     "settings.threshold.description": "\u041F\u043E\u0440\u043E\u0433 \u0442\u043E\u0441\u0442\u0430 \u0438 \u0436\u0451\u043B\u0442\u043E\u0439 \u043F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0438 \u0431\u0430\u0440\u043E\u0432 (\u043E\u0431\u0449\u0435\u0435 \u0441 TUI)",
     "settings.threshold.50": "50% \u0438 100%",
@@ -1295,6 +1587,16 @@ var SHARED_PREFS_DEFAULTS = {
   systemNotifications: false,
   identityDisplay: "full",
   warnThreshold: 80,
+  warnRolling: 80,
+  warnWeekly: 80,
+  warnMonthly: 80,
+  alertThreshold: true,
+  alertReset: true,
+  alertTight: true,
+  alertSpike: true,
+  quietEnabled: false,
+  quietStart: 22,
+  quietEnd: 8,
   burnSpikePct: 20,
   langOverride: "auto"
 };

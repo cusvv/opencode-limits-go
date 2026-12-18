@@ -42,6 +42,7 @@ export default Plugin.define({
       status: (input, call) => service.status(input, { signal: call.signal }),
       getPrefs: () => service.getPrefs(),
       setPrefs: (input) => service.setPrefs(input),
+      history: () => service.history(),
       updateStatus: (input) => service.updateStatus(input),
       installUpdate: () => service.installUpdate(),
       setUpdateConfig: (input) => service.setUpdateConfig(input),

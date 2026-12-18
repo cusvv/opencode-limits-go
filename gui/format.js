@@ -6,6 +6,7 @@ const core = require("./core.js")
 
 const CONSOLE_URL = "https://opencode.ai/console"
 const PLACEMENTS = ["bottom", "top", "titlebar"]
+const TITLEBAR_MODES = ["full", "tightest", "percent"]
 const STRIP_MODES = ["selected", "tightest"]
 const PALETTES = ["traffic", "mono", "calm", "stealth"]
 const DENSITIES = ["compact", "normal", "wide"]
@@ -63,6 +64,78 @@ function tone(used, palette, warnAt) {
 /** @param {string} palette */
 function resolvePalette(palette) {
     return PALETTES.includes(palette) ? palette : "traffic"
+}
+
+/**
+ * @param {any} shared
+ * @param {string | undefined} key
+ */
+function warnThresholdFor(shared, key) {
+    const raw =
+        key === "rolling"
+            ? shared.warnRolling
+            : key === "weekly"
+              ? shared.warnWeekly
+              : key === "monthly"
+                ? shared.warnMonthly
+                : shared.warnThreshold
+    const value = Number(raw !== undefined ? raw : shared.warnThreshold)
+    return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
+}
+
+/** @param {number} ms */
+function shortDay(ms) {
+    const d = new Date(ms)
+    if (Number.isNaN(d.getTime())) return "?"
+    return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`
+}
+
+/** @param {number} hour */
+function hourLabel(hour) {
+    return `${String(hour).padStart(2, "0")}:00`
+}
+
+/**
+ * Maps a card to the native model-picker Go usage shape; null when no rows are available.
+ * @param {any} card
+ */
+function modelPickerUsage(card) {
+    if (!card || !card.ok || !Array.isArray(card.rows)) return null
+    const fallback = { percent: 0, limited: false, resetsAt: 0 }
+    /** @type {{ rolling: any, weekly: any, monthly: any }} */
+    const out = { rolling: { ...fallback }, weekly: { ...fallback }, monthly: { ...fallback } }
+    let found = false
+    for (const row of card.rows) {
+        const key = core.rowWindowKey(row)
+        if (!key) continue
+        found = true
+        const entry = {
+            percent: Math.min(100, Math.max(0, Math.round(Number(row.used) || 0))),
+            limited: row.status === "limited" || Number(row.used) >= 100,
+            resetsAt: typeof row.resetsAtMs === "number" && row.resetsAtMs > 0 ? row.resetsAtMs : 0,
+        }
+        if (key === "rolling") out.rolling = entry
+        else if (key === "weekly") out.weekly = entry
+        else if (key === "monthly") out.monthly = entry
+    }
+    return found ? out : null
+}
+
+/**
+ * @param {any} card
+ * @param {any} shared
+ * @param {string} lang
+ * @param {number} now
+ */
+function modelPickerBadge(card, shared, lang, now) {
+    if (!card || !card.ok || !Array.isArray(card.rows) || !card.rows.length) return null
+    const tight = core.tightestRow(card.rows, now)
+    if (!tight) return null
+    const key = core.rowWindowKey(tight)
+    const label = `${core.windowLabel(tight, lang)} ${Math.min(100, Math.max(0, Math.round(tight.used)))}%`
+    const threshold = warnThresholdFor(shared, key)
+    const critical = tight.status === "limited" || tight.used >= 100 || (threshold > 0 && tight.used >= threshold)
+    return { label, critical }
 }
 
 /**
@@ -131,7 +204,18 @@ function stripTooltip(card, prefs, lang, t, staleError) {
         .filter((/** @type {any} */ v) => v !== null && v.kind !== "fits")
         .map((/** @type {any} */ v) => core.windowVerdictText(v, lang))
     const stale = staleError ? t("limits.stale", { error: staleError }) : ""
-    return [base, rowsText, ...risk, pace ? core.paceSummaryText(pace, lang) : "", stale].filter(Boolean).join("\n")
+    const tight = core.tightestRow(card.rows, now)
+    const budget = tight ? core.windowBudget(tight, now, card.snapshots) : null
+    return [
+        base,
+        rowsText,
+        ...risk,
+        pace ? core.paceSummaryText(pace, lang) : "",
+        budget ? core.budgetText(budget, lang) : "",
+        stale,
+    ]
+        .filter(Boolean)
+        .join("\n")
 }
 
 /**
@@ -209,6 +293,12 @@ function settingsEntries(t) {
             title: t("settings.placement.title"),
             description: t("settings.placement.description"),
             keywords: "position bottom top header titlebar window",
+        },
+        {
+            id: "opencode-limits-go-titlebarcompact",
+            title: t("settings.titlebarCompact.title"),
+            description: t("settings.titlebarCompact.description"),
+            keywords: "titlebar compact tightest percent narrow",
         },
         {
             id: "opencode-limits-go-stripmode",
@@ -301,6 +391,12 @@ function settingsEntries(t) {
             keywords: "pace banner dialog projection",
         },
         {
+            id: "opencode-limits-go-dialogbudget",
+            title: t("settings.dialogBudget.title"),
+            description: t("settings.dialogBudget.description"),
+            keywords: "budget daily hourly reset forecast dialog",
+        },
+        {
             id: "opencode-limits-go-sparkline",
             title: t("settings.dialogSparkline.title"),
             description: t("settings.dialogSparkline.description"),
@@ -331,10 +427,68 @@ function settingsEntries(t) {
             keywords: "system notifications os desktop mute focus",
         },
         {
-            id: "opencode-limits-go-threshold",
-            title: t("settings.threshold.title"),
-            description: t("settings.threshold.description"),
-            keywords: "warning threshold alert percent",
+            id: "opencode-limits-go-threshold-rolling",
+            title: t("settings.thresholdRolling.title"),
+            description: t("settings.thresholdRolling.description"),
+            keywords: "warning threshold alert percent 5h rolling",
+        },
+        {
+            id: "opencode-limits-go-threshold-weekly",
+            title: t("settings.thresholdWeekly.title"),
+            description: t("settings.thresholdWeekly.description"),
+            keywords: "warning threshold alert percent 1w weekly",
+        },
+        {
+            id: "opencode-limits-go-threshold-monthly",
+            title: t("settings.thresholdMonthly.title"),
+            description: t("settings.thresholdMonthly.description"),
+            keywords: "warning threshold alert percent 1m monthly",
+        },
+        {
+            id: "opencode-limits-go-alertthreshold",
+            title: t("settings.alertThreshold.title"),
+            description: t("settings.alertThreshold.description"),
+            keywords: "alert threshold toast warning 100",
+        },
+        {
+            id: "opencode-limits-go-alertreset",
+            title: t("settings.alertReset.title"),
+            description: t("settings.alertReset.description"),
+            keywords: "alert reset recovered toast",
+        },
+        {
+            id: "opencode-limits-go-alerttight",
+            title: t("settings.alertTight.title"),
+            description: t("settings.alertTight.description"),
+            keywords: "alert tight pace risk verdict toast",
+        },
+        {
+            id: "opencode-limits-go-alertspike",
+            title: t("settings.alertSpike.title"),
+            description: t("settings.alertSpike.description"),
+            keywords: "alert spike fast burn toast",
+        },
+        {
+            id: "opencode-limits-go-quiet",
+            title: t("settings.quiet.title"),
+            description: t("settings.quiet.description"),
+            keywords: "quiet hours night mute system notifications",
+        },
+        {
+            id: "opencode-limits-go-quietstart",
+            title: t("settings.quietStart.title"),
+            keywords: "quiet hours start time",
+        },
+        {
+            id: "opencode-limits-go-quietend",
+            title: t("settings.quietEnd.title"),
+            keywords: "quiet hours end time",
+        },
+        {
+            id: "opencode-limits-go-modelpicker",
+            title: t("settings.modelPicker.title"),
+            description: t("settings.modelPicker.description"),
+            keywords: "model picker go usage badges composer",
         },
         {
             id: "opencode-limits-go-burnspike",
@@ -373,6 +527,7 @@ function settingsEntries(t) {
 module.exports = {
     CONSOLE_URL,
     PLACEMENTS,
+    TITLEBAR_MODES,
     STRIP_MODES,
     PALETTES,
     DENSITIES,
@@ -386,6 +541,11 @@ module.exports = {
     translate,
     tone,
     resolvePalette,
+    warnThresholdFor,
+    shortDay,
+    hourLabel,
+    modelPickerUsage,
+    modelPickerBadge,
     resetLine,
     dialogDescription,
     stripTooltip,

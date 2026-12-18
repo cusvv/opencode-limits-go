@@ -110,7 +110,6 @@ function createViews(deps) {
             if (variant === "top" && active === false) return null
         }
         const palette = fmt.resolvePalette(p.palette)
-        const warnAt = Number(s.warnThreshold) || 0
         const showRemaining = s.showRemaining === true
         const metrics =
             /** @type {Record<string, { fontSize: number, gap: number, barWidth: number, barHeight: number }>} */ (
@@ -118,9 +117,13 @@ function createViews(deps) {
             )[String(p.density)] || fmt.DENSITY_METRICS.normal
         const now = Date.now()
         const chrome = variant === "top" || variant === "titlebar"
-        const showBars = p.showBars === true && !(chrome && compact === true)
-        const showPct = p.showPercent === true || p.showBars !== true || (chrome && compact === true)
-        const rows = card && card.ok ? core.selectStripRows(card.rows, state.visibleWindows(), p.stripMode) : []
+        const titlebarMode =
+            variant === "titlebar" && fmt.TITLEBAR_MODES.includes(p.titlebarCompact) ? p.titlebarCompact : "full"
+        const compactTitlebar = variant === "titlebar" && titlebarMode === "percent"
+        const showBars = p.showBars === true && !(chrome && compact === true) && !compactTitlebar
+        const showPct = p.showPercent === true || p.showBars !== true || (chrome && compact === true) || compactTitlebar
+        const stripMode = variant === "titlebar" && titlebarMode === "tightest" ? "tightest" : p.stripMode
+        const rows = card && card.ok ? core.selectStripRows(card.rows, state.visibleWindows(), stripMode, now) : []
         const base = t("command.limits")
         const errorText =
             card && card.ok
@@ -143,6 +146,7 @@ function createViews(deps) {
             content.push(ui.text(errorText, { key: "error", size: metrics.fontSize, color: "status-warning" }))
         } else {
             for (const row of rows) {
+                const rowWarn = fmt.warnThresholdFor(s, core.rowWindowKey(row))
                 /** @type {UiNode[]} */
                 const rowChildren = []
                 if (p.showLabels) {
@@ -162,7 +166,7 @@ function createViews(deps) {
                             width: metrics.barWidth,
                             height: metrics.barHeight,
                             palette,
-                            warnAt,
+                            warnAt: rowWarn,
                             elapsedRatio: p.showElapsedTick ? core.windowElapsedRatio(row, now) : null,
                         }),
                     )
@@ -176,7 +180,7 @@ function createViews(deps) {
                         }),
                     )
                 }
-                const hint = resetHint(row, now, p.stripReset, warnAt, preview === true, l)
+                const hint = resetHint(row, now, p.stripReset, rowWarn, preview === true, l)
                 if (hint) {
                     const exhausted = row.used >= 100 || row.status === "limited"
                     rowChildren.push(
@@ -264,6 +268,7 @@ function createViews(deps) {
         const warnAt = Number(s.warnThreshold) || 0
         const showRemaining = s.showRemaining === true
         const staleError = state.staleError()
+        const sparkTone = fmt.warnThresholdFor(s, "rolling")
 
         /** @type {UiNode[]} */
         const body = []
@@ -305,6 +310,7 @@ function createViews(deps) {
             for (const row of current.rows) {
                 const key = core.rowWindowKey(row)
                 const isVisible = key ? visible[key] : true
+                const rowWarn = fmt.warnThresholdFor(s, key)
                 const rowPace = core.estimateWindowPace(row, now, current.snapshots)
                 const verdict = core.windowVerdict(row, now, current.snapshots)
                 const elapsed = core.windowElapsedRatio(row, now)
@@ -337,7 +343,7 @@ function createViews(deps) {
                         width: 72,
                         height: 6,
                         palette,
-                        warnAt,
+                        warnAt: rowWarn,
                         elapsedRatio: elapsed,
                         help: t("limits.elapsedLegend"),
                     }),
@@ -423,6 +429,41 @@ function createViews(deps) {
                 )
             }
 
+            if (p.dialogBudget) {
+                /** @type {UiNode[]} */
+                const budgetRows = []
+                for (const row of current.rows) {
+                    const budget = core.windowBudget(row, now, current.snapshots)
+                    if (!budget) continue
+                    const color =
+                        budget.status === "exhausted"
+                            ? "status-danger-strong"
+                            : budget.status === "over" || budget.status === "tight"
+                              ? "status-warning"
+                              : "text-weak"
+                    budgetRows.push(
+                        ui.text(core.budgetText(budget, l), {
+                            key: `budget-${budget.key}`,
+                            size: 10,
+                            color,
+                            tabular: true,
+                            wrap: true,
+                        }),
+                    )
+                }
+                if (budgetRows.length) {
+                    body.push(
+                        ui.col(
+                            { key: "budgets", gap: 3, pad: 6, px: 10, radius: 8, border: "border-weak", fill: "surface-1" },
+                            [
+                                ui.text(t("limits.budgetTitle"), { key: "title", size: 10, color: "text-weak" }),
+                                ...budgetRows,
+                            ],
+                        ),
+                    )
+                }
+            }
+
             if (p.dialogSparkline) {
                 const data = core.buildSparklinePoints(current.snapshots, "rolling")
                 if (data) {
@@ -442,7 +483,7 @@ function createViews(deps) {
                                 ui.chart({
                                     key: "spark-chart",
                                     kind: "sparkline",
-                                    series: [{ values, color: fmt.tone(data.max, palette, warnAt) }],
+                                    series: [{ values, color: fmt.tone(data.max, palette, sparkTone) }],
                                     h: 26,
                                     w: "full",
                                 }),
@@ -626,6 +667,309 @@ function createViews(deps) {
 
     /**
      * @param {View} view
+     * @param {PanelProps} props
+     */
+    function renderAnalyticsPanel(view, props) {
+        const version = `${state.version()}:${state.lang()}:${state.historySnapshots().length}:${props?.width ?? 0}:${props?.compact === true ? 1 : 0}`
+        return view.Memo("opencode-limits-go-analytics", version, () => buildAnalyticsPanel(props))
+    }
+
+    /** @param {PanelProps} props */
+    function buildAnalyticsPanel(props) {
+        const p = state.guiPrefs()
+        const l = state.lang()
+        const t = state.t
+        const now = Date.now()
+        const snapshots = state.historySnapshots()
+        const loading = state.historyLoading()
+        const card = state.card()
+        const z = state.zenActivity()
+
+        /** @type {UiNode[]} */
+        const body = []
+
+        body.push(
+            ui.row({ key: "analytics-head", w: "full", justify: "between", align: "center", gap: 8 }, [
+                ui.col({ key: "titles", gap: 2, grow: 1, shrink: true, minW: 0 }, [
+                    ui.text(t("analytics.title"), { key: "title", size: 14, weight: "medium", color: "text-strong" }),
+                    ui.text(t("analytics.description"), { key: "desc", size: 11, color: "text-weak", wrap: true }),
+                ]),
+                ui.button({
+                    key: "refresh",
+                    text: t("analytics.refresh"),
+                    icon: "refresh",
+                    variant: "neutral",
+                    size: "small",
+                    loading,
+                    onPress: () => state.openAnalytics(),
+                }),
+            ]),
+        )
+
+        if (card && card.ok) {
+            /** @type {UiNode[]} */
+            const budgetLines = []
+            for (const row of card.rows) {
+                const budget = core.windowBudget(row, now, card.snapshots)
+                if (!budget) continue
+                const color =
+                    budget.status === "exhausted"
+                        ? "status-danger-strong"
+                        : budget.status === "over" || budget.status === "tight"
+                          ? "status-warning"
+                          : "text-weak"
+                budgetLines.push(
+                    ui.text(core.budgetText(budget, l), {
+                        key: `budget-${budget.key}`,
+                        size: 10,
+                        color,
+                        tabular: true,
+                        wrap: true,
+                    }),
+                )
+            }
+            if (budgetLines.length) {
+                body.push(
+                    ui.col(
+                        { key: "analytics-budgets", gap: 3, pad: 8, px: 10, radius: 8, border: "border-weak", fill: "surface-1" },
+                        [
+                            ui.text(t("analytics.budgetTitle"), { key: "title", size: 11, weight: "medium", color: "text-strong" }),
+                            ...budgetLines,
+                        ],
+                    ),
+                )
+            }
+        }
+
+        if (!snapshots.length) {
+            body.push(
+                ui.col(
+                    { key: "analytics-empty", gap: 6, pad: 12, px: 12, radius: 8, border: "border-weak", fill: "surface-1", align: "center" },
+                    loading
+                        ? [
+                              ui.loader({ key: "loader", size: 16 }),
+                              ui.text(t("analytics.loading"), { key: "text", size: 11, color: "text-weak" }),
+                          ]
+                        : [ui.text(t("analytics.empty"), { key: "text", size: 11, color: "text-weak", wrap: true })],
+                ),
+            )
+        } else {
+            const days = core.buildDailyHistory(snapshots, 14, now)
+            const resetEvents = core
+                .detectUsageResets(snapshots)
+                .filter((/** @type {any} */ e) => e.at >= now - 14 * 86_400_000)
+            const labels = days.map((/** @type {any} */ d) => fmt.shortDay(d.at))
+            /** @type {UiChartSeries[]} */
+            const series = [
+                {
+                    name: core.windowLabel({ key: "rolling", label: "5h" }, l),
+                    values: days.map((/** @type {any} */ d) => d.rolling),
+                    color: "status-success",
+                },
+                {
+                    name: core.windowLabel({ key: "weekly", label: "1w" }, l),
+                    values: days.map((/** @type {any} */ d) => d.weekly),
+                    color: "accent",
+                },
+                {
+                    name: core.windowLabel({ key: "monthly", label: "1m" }, l),
+                    values: days.map((/** @type {any} */ d) => d.monthly),
+                    color: "status-warning",
+                },
+            ]
+            const legend = ui.row(
+                { key: "legend", gap: 10, wrap: true, align: "center" },
+                series.map((item) =>
+                    ui.row({ key: `legend-${item.name}`, gap: 4, align: "center" }, [
+                        ui.box({ key: "dot", w: 8, h: 8, radius: 99, fill: item.color }),
+                        ui.text(`${item.name}`, { key: "label", size: 10, color: "text-weak" }),
+                    ]),
+                ),
+            )
+            const resetStrip = ui.row(
+                { key: "reset-strip", w: "full", gap: 2, align: "center" },
+                days.map((/** @type {any} */ d, /** @type {number} */ index) =>
+                    ui.box({
+                        key: `reset-${index}`,
+                        grow: 1,
+                        minW: 3,
+                        h: 4,
+                        radius: 2,
+                        fill: d.resetKeys.length ? "status-info" : "surface-3",
+                        help:
+                            d.resetKeys.length > 0
+                                ? `${fmt.shortDay(d.at)} · ${d.resetKeys
+                                      .map((/** @type {string} */ k) => core.windowLabel({ key: k, label: k }, l))
+                                      .join(", ")}`
+                                : fmt.shortDay(d.at),
+                    }),
+                ),
+            )
+            const recentResets = resetEvents
+                .slice(-6)
+                .reverse()
+                .map(
+                    (/** @type {any} */ e) =>
+                        `${core.windowLabel({ key: e.key, label: e.key }, l)} ${core.shortDate(e.at, p.timeFormat)}`,
+                )
+                .join(" · ")
+            body.push(
+                ui.col(
+                    { key: "analytics-history", gap: 6, pad: 10, px: 12, radius: 8, border: "border-weak", fill: "surface-1" },
+                    [
+                        ui.text(t("analytics.historyTitle"), { key: "title", size: 11, weight: "medium", color: "text-strong" }),
+                        ui.chart({
+                            key: "history-chart",
+                            kind: "line",
+                            labels,
+                            series,
+                            range: [0, 100],
+                            h: 150,
+                            w: "full",
+                        }),
+                        legend,
+                        ui.text(t("analytics.resetMarkers"), { key: "reset-title", size: 10, color: "text-weak" }),
+                        resetStrip,
+                        ui.text(recentResets || t("analytics.noResets"), {
+                            key: "resets-text",
+                            size: 10,
+                            color: "text-weak",
+                            tabular: true,
+                            wrap: true,
+                        }),
+                    ],
+                ),
+            )
+
+            const heat = core.buildUsageHeatmap(snapshots, now, 28)
+            const cellSize = props && props.width && props.width < 340 ? 7 : 9
+            const maxHeat = heat.max > 0 ? heat.max : 1
+            /** @type {UiNode[]} */
+            const heatRows = []
+            for (let weekday = 0; weekday < 7; weekday++) {
+                /** @type {UiNode[]} */
+                const cells = [
+                    ui.text(t(`analytics.weekday.${weekday}`), {
+                        key: "day",
+                        w: 28,
+                        size: 10,
+                        color: "text-weak",
+                    }),
+                ]
+                for (let hour = 0; hour < 24; hour++) {
+                    const value = Number(heat.cells[weekday]?.[hour]) || 0
+                    const ratio = value > 0 ? value / maxHeat : 0
+                    const fill =
+                        value <= 0
+                            ? "surface-3"
+                            : ratio < 0.33
+                              ? "status-success"
+                              : ratio < 0.66
+                                ? "status-warning"
+                                : "status-danger"
+                    cells.push(
+                        ui.box({
+                            key: `cell-${hour}`,
+                            w: cellSize,
+                            h: cellSize,
+                            radius: 2,
+                            fill,
+                            opacity: value > 0 ? 0.2 + 0.8 * ratio : 1,
+                            help: `${t(`analytics.weekday.${weekday}`)} ${fmt.hourLabel(hour)} · +${Math.round(value)}%`,
+                        }),
+                    )
+                }
+                heatRows.push(ui.row({ key: `heat-${weekday}`, gap: 2, align: "center" }, cells))
+            }
+            body.push(
+                ui.col(
+                    { key: "analytics-heatmap", gap: 4, pad: 10, px: 12, radius: 8, border: "border-weak", fill: "surface-1" },
+                    [
+                        ui.text(t("analytics.heatmapTitle"), { key: "title", size: 11, weight: "medium", color: "text-strong" }),
+                        ui.text(t("analytics.heatmapHint"), { key: "hint", size: 10, color: "text-weak", wrap: true }),
+                        ...heatRows,
+                        ui.text(
+                            heat.total > 0
+                                ? t("analytics.heatmapTotal", { total: Math.round(heat.total) })
+                                : t("analytics.heatmapEmpty"),
+                            { key: "total", size: 10, color: "text-weak", tabular: true },
+                        ),
+                    ],
+                ),
+            )
+        }
+
+        const activityRows = [
+            { key: "today", label: t("analytics.today"), summary: z?.today },
+            { key: "week", label: t("analytics.week"), summary: z?.week },
+        ]
+        /** @type {UiNode[]} */
+        const modelNodes = []
+        for (const item of activityRows) {
+            const summary = item.summary
+            if (!summary) continue
+            const hasData =
+                summary.goTokens > 0 ||
+                summary.zenTokens > 0 ||
+                summary.zenCostUsd > 0 ||
+                (Array.isArray(summary.topModels) && summary.topModels.length > 0)
+            if (!hasData) continue
+            const parts = []
+            if (summary.goTokens > 0) parts.push(`Go ${core.formatTokensCompact(summary.goTokens)} · ${summary.goSteps} ${t("limits.steps")}`)
+            if (summary.zenTokens > 0 || summary.zenCostUsd > 0) {
+                parts.push(`Zen ${core.formatUsd(summary.zenCostUsd)} (${core.formatTokensCompact(summary.zenTokens)})`)
+            }
+            modelNodes.push(
+                ui.text(`${item.label}: ${parts.join(" · ")}`, {
+                    key: `${item.key}-totals`,
+                    size: 11,
+                    color: "text-weak",
+                    tabular: true,
+                    wrap: true,
+                }),
+            )
+            for (const m of summary.topModels || []) {
+                const modelParts = [
+                    m.modelID,
+                    `${core.formatTokensCompact(m.tokens)} ${t("analytics.tokens")}`,
+                    ...(m.costUsd > 0 ? [core.formatUsd(m.costUsd)] : []),
+                ]
+                modelNodes.push(
+                    ui.text(modelParts.join(" · "), {
+                        key: `${item.key}-${m.providerID}-${m.modelID}`,
+                        size: 10,
+                        color: "text-weak",
+                        tabular: true,
+                        wrap: true,
+                    }),
+                )
+            }
+        }
+        if (!modelNodes.length) {
+            modelNodes.push(
+                ui.text(loading ? t("analytics.loading") : t("analytics.noModels"), {
+                    key: "no-models",
+                    size: 10,
+                    color: "text-weak",
+                    wrap: true,
+                }),
+            )
+        }
+        body.push(
+            ui.col(
+                { key: "analytics-models", gap: 4, pad: 10, px: 12, radius: 8, border: "border-weak", fill: "surface-1" },
+                [
+                    ui.text(t("analytics.modelsTitle"), { key: "title", size: 11, weight: "medium", color: "text-strong" }),
+                    ...modelNodes,
+                ],
+            ),
+        )
+
+        return ui.col({ key: "analytics-panel", w: "full", gap: 10, px: 12, py: 10 }, body)
+    }
+
+    /**
+     * @param {View} view
      * @param {SettingsPageProps} _props
      */
     function renderSettingsPage(view, _props) {
@@ -711,9 +1055,13 @@ function createViews(deps) {
                 : t("settings.placement.none")
         const preview = buildStrip({
             card: PREVIEW_CARD,
-            variant: placements.includes("top") || placements.includes("titlebar") ? "top" : "bottom",
+            variant: placements.includes("top") ? "top" : placements.includes("titlebar") ? "titlebar" : "bottom",
             preview: true,
         })
+        const hourOptions = Array.from({ length: 24 }, (_, hour) => ({
+            value: String(hour),
+            label: fmt.hourLabel(hour),
+        }))
         const presetKeys = ["standard", "only5h", "text", "minimal"]
         const active = state.activePreset()
         const presetButtons = presetKeys.map((key) =>
@@ -783,6 +1131,14 @@ function createViews(deps) {
                 t("settings.placement.title"),
                 t("settings.placement.description"),
                 ui.row({ key: "placements", gap: 4, wrap: true, justify: "end" }, placementButtons),
+            ),
+            selectRow(
+                "opencode-limits-go-titlebarcompact",
+                t("settings.titlebarCompact.title"),
+                t("settings.titlebarCompact.description"),
+                p.titlebarCompact,
+                labels("settings.titlebarCompact")(fmt.TITLEBAR_MODES),
+                (value) => state.updateGuiPrefs({ titlebarCompact: value }),
             ),
             selectRow(
                 "opencode-limits-go-stripmode",
@@ -901,6 +1257,13 @@ function createViews(deps) {
                 (checked) => state.updateGuiPrefs({ dialogPace: checked }),
             ),
             switchRow(
+                "opencode-limits-go-dialogbudget",
+                t("settings.dialogBudget.title"),
+                t("settings.dialogBudget.description"),
+                p.dialogBudget,
+                (checked) => state.updateGuiPrefs({ dialogBudget: checked }),
+            ),
+            switchRow(
                 "opencode-limits-go-sparkline",
                 t("settings.dialogSparkline.title"),
                 t("settings.dialogSparkline.description"),
@@ -938,13 +1301,57 @@ function createViews(deps) {
                 s.systemNotifications,
                 (checked) => void state.setShared({ systemNotifications: checked }),
             ),
+            switchRow(
+                "opencode-limits-go-alertthreshold",
+                t("settings.alertThreshold.title"),
+                t("settings.alertThreshold.description"),
+                s.alertThreshold !== false,
+                (checked) => void state.setShared({ alertThreshold: checked }),
+            ),
+            switchRow(
+                "opencode-limits-go-alertreset",
+                t("settings.alertReset.title"),
+                t("settings.alertReset.description"),
+                s.alertReset !== false,
+                (checked) => void state.setShared({ alertReset: checked }),
+            ),
+            switchRow(
+                "opencode-limits-go-alerttight",
+                t("settings.alertTight.title"),
+                t("settings.alertTight.description"),
+                s.alertTight !== false,
+                (checked) => void state.setShared({ alertTight: checked }),
+            ),
+            switchRow(
+                "opencode-limits-go-alertspike",
+                t("settings.alertSpike.title"),
+                t("settings.alertSpike.description"),
+                s.alertSpike !== false,
+                (checked) => void state.setShared({ alertSpike: checked }),
+            ),
             selectRow(
-                "opencode-limits-go-threshold",
-                t("settings.threshold.title"),
-                t("settings.threshold.description"),
-                String(s.warnThreshold),
+                "opencode-limits-go-threshold-rolling",
+                t("settings.thresholdRolling.title"),
+                t("settings.thresholdRolling.description"),
+                String(s.warnRolling),
                 labels("settings.threshold")(["50", "70", "80", "90", "0"]),
-                (value) => void state.setShared({ warnThreshold: Number(value) }),
+                (value) => void state.setShared({ warnRolling: Number(value) }),
+            ),
+            selectRow(
+                "opencode-limits-go-threshold-weekly",
+                t("settings.thresholdWeekly.title"),
+                t("settings.thresholdWeekly.description"),
+                String(s.warnWeekly),
+                labels("settings.threshold")(["50", "70", "80", "90", "0"]),
+                (value) => void state.setShared({ warnWeekly: Number(value) }),
+            ),
+            selectRow(
+                "opencode-limits-go-threshold-monthly",
+                t("settings.thresholdMonthly.title"),
+                t("settings.thresholdMonthly.description"),
+                String(s.warnMonthly),
+                labels("settings.threshold")(["50", "70", "80", "90", "0"]),
+                (value) => void state.setShared({ warnMonthly: Number(value) }),
             ),
             selectRow(
                 "opencode-limits-go-burnspike",
@@ -954,9 +1361,39 @@ function createViews(deps) {
                 labels("settings.burnSpike")(["0", "15", "20", "30"]),
                 (value) => void state.setShared({ burnSpikePct: Number(value) }),
             ),
+            switchRow(
+                "opencode-limits-go-quiet",
+                t("settings.quiet.title"),
+                t("settings.quiet.description"),
+                s.quietEnabled === true,
+                (checked) => void state.setShared({ quietEnabled: checked }),
+            ),
+            selectRow(
+                "opencode-limits-go-quietstart",
+                t("settings.quietStart.title"),
+                "",
+                String(s.quietStart),
+                hourOptions,
+                (value) => void state.setShared({ quietStart: Number(value) }),
+            ),
+            selectRow(
+                "opencode-limits-go-quietend",
+                t("settings.quietEnd.title"),
+                "",
+                String(s.quietEnd),
+                hourOptions,
+                (value) => void state.setShared({ quietEnd: Number(value) }),
+            ),
         ]
 
         const behaviorRows = [
+            switchRow(
+                "opencode-limits-go-modelpicker",
+                t("settings.modelPicker.title"),
+                t("settings.modelPicker.description"),
+                p.showModelPicker !== false,
+                (checked) => state.updateGuiPrefs({ showModelPicker: checked }),
+            ),
             selectRow(
                 "opencode-limits-go-lang",
                 t("settings.lang.title"),
@@ -1072,6 +1509,7 @@ function createViews(deps) {
     return {
         renderStripSlot,
         renderLimitsDialog,
+        renderAnalyticsPanel,
         renderSettingsPage,
         renderSettingsActions,
         buildStrip,

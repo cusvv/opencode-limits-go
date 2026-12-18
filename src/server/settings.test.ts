@@ -44,7 +44,38 @@ test("sanitizeSharedPrefs keeps known typed keys and drops everything else", () 
     systemNotifications: true,
     identityDisplay: "masked",
     warnThreshold: 75,
+    warnRolling: 75,
+    warnWeekly: 75,
+    warnMonthly: 75,
   })
+  const perWindow = sanitizeSharedPrefs({
+    warnThreshold: 90,
+    warnRolling: 65,
+    warnWeekly: 85,
+    warnMonthly: 95,
+    alertThreshold: false,
+    alertReset: false,
+    alertTight: false,
+    alertSpike: false,
+    quietEnabled: true,
+    quietStart: 23,
+    quietEnd: 7,
+  })
+  assert.deepEqual(perWindow, {
+    warnThreshold: 90,
+    warnRolling: 65,
+    warnWeekly: 85,
+    warnMonthly: 95,
+    alertThreshold: false,
+    alertReset: false,
+    alertTight: false,
+    alertSpike: false,
+    quietEnabled: true,
+    quietStart: 23,
+    quietEnd: 7,
+  })
+  assert.equal(sanitizeSharedPrefs({ quietStart: 24 }).quietStart, undefined)
+  assert.equal(sanitizeSharedPrefs({ quietEnd: -1 }).quietEnd, undefined)
   assert.equal(sanitizeSharedPrefs({ identityDisplay: "blurred" }).identityDisplay, undefined)
   assert.equal(sanitizeSharedPrefs(null).rolling, undefined)
   assert.deepEqual(sanitizeSharedPrefs("nope"), {})
@@ -77,6 +108,9 @@ test("prefs store gives storage priority over options and always returns full de
     monthly: false,
     showRemaining: true,
     warnThreshold: 95,
+    warnRolling: 95,
+    warnWeekly: 95,
+    warnMonthly: 95,
   })
 
   const next = await store.set({ showRemaining: false, autoUpdate: false, langOverride: "en" })

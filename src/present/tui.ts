@@ -7,10 +7,11 @@ import {
   filterStripRows,
   paceSummary,
   tightestRow,
+  windowBudget,
   windowVerdict,
 } from "../core/index.ts"
 import { message } from "../i18n/index.ts"
-import { paceSummaryText, windowVerdictText } from "./alerts.ts"
+import { budgetText, paceSummaryText, windowVerdictText } from "./alerts.ts"
 import {
   asciiBar,
   bar,
@@ -34,6 +35,7 @@ export function formatTuiSidebar(
   warnAt = 80,
   plain = false,
   compact = false,
+  warnThresholds?: Partial<Record<"rolling" | "weekly" | "monthly", number>>,
 ): string {
   if (!card.ok) {
     return message(lang, "card.error", {
@@ -48,8 +50,9 @@ export function formatTuiSidebar(
       const lbl = windowLabel(row, lang)
       const pct = displayPercent(row.used, showRemaining)
       const hot = !plain && estimateWindowPace(row, now, card.snapshots)?.kind === "hot" ? "⚡" : ""
+      const rowWarn = (row.key && warnThresholds?.[row.key] !== undefined ? warnThresholds[row.key]! : warnAt)
       let resetHint = ""
-      if (row.resetsAtMs && row.resetsAtMs > now && (row.used >= 100 || row.status === "limited" || (warnAt > 0 && row.used >= warnAt))) {
+      if (row.resetsAtMs && row.resetsAtMs > now && (row.used >= 100 || row.status === "limited" || (rowWarn > 0 && row.used >= rowWarn))) {
         resetHint = ` (${span(row.resetsAtMs - now, lang)})`
       }
       const renderedBar = showBars
@@ -99,6 +102,10 @@ export function cardDetail(
   const lines = [header, "", ...rows, "", tightLineStr]
   if (pace) lines.push(paceSummaryText(pace, lang))
   for (const verdict of verdicts) lines.push(verdict)
+  for (const row of card.rows) {
+    const budget = windowBudget(row, now, card.snapshots)
+    if (budget) lines.push(budgetText(budget, lang))
+  }
   for (const extra of extraLines) {
     if (extra) lines.push(extra)
   }

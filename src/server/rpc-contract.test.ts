@@ -154,6 +154,10 @@ test("success card, prefs, diagnostics, update status, and install result confor
   const saved = await service.setPrefs({ showRemaining: true })
   assertConforms("setPrefs", Limits.methods.setPrefs.output, saved)
 
+  const history = await service.history()
+  assertConforms("history", Limits.methods.history.output, history)
+  assert.ok(Array.isArray(history.snapshots))
+
   const diagnostics = await service.diagnostics()
   assertConforms("diagnostics", Limits.methods.diagnostics.output, diagnostics)
 

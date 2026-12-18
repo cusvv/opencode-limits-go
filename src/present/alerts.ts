@@ -3,6 +3,7 @@ import {
   type LimitRow,
   type Locale,
   type PaceSummary,
+  type WindowBudget,
   type WindowVerdict,
 } from "../core/index.ts"
 import { message } from "../i18n/index.ts"
@@ -69,4 +70,30 @@ export function paceSummaryText(summary: PaceSummary, lang: Locale = "en"): stri
     return message(lang, "pace.comfortable", { label, projected: summary.projectedPct })
   }
   return message(lang, "pace.steady", { label, projected: summary.projectedPct })
+}
+
+function budgetNumber(value: number): string {
+  return value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10)
+}
+
+export function budgetText(budget: WindowBudget, lang: Locale = "en"): string {
+  const label = windowLabelForKey(budget.key, lang)
+  const unit = message(lang, budget.unit === "hour" ? "budget.hour" : "budget.day")
+  const over = budget.overByPct > 0 ? message(lang, "budget.over", { pct: budget.overByPct }) : ""
+  if (budget.currentPerUnit === null) {
+    return message(lang, "budget.lineNoPace", {
+      label,
+      allowed: budgetNumber(budget.allowedPerUnit),
+      unit,
+      projected: budget.projectedPct,
+    })
+  }
+  return message(lang, "budget.line", {
+    label,
+    allowed: budgetNumber(budget.allowedPerUnit),
+    current: budgetNumber(budget.currentPerUnit),
+    unit,
+    projected: budget.projectedPct,
+    over,
+  })
 }

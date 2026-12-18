@@ -10,6 +10,7 @@ const ALERTS_STORE = "alerts"
 
 const GUI_DEFAULTS = {
     placements: ["bottom"],
+    titlebarCompact: "full",
     showBars: true,
     showPercent: true,
     showLabels: true,
@@ -23,9 +24,11 @@ const GUI_DEFAULTS = {
     timeFormat: "24h",
     resetFormat: "both",
     dialogPace: true,
+    dialogBudget: true,
     dialogSparkline: true,
     dialogSource: true,
     showZenStats: true,
+    showModelPicker: true,
     pollSeconds: 90,
 }
 
@@ -38,6 +41,16 @@ const SHARED_KEYS = [
     "systemNotifications",
     "identityDisplay",
     "warnThreshold",
+    "warnRolling",
+    "warnWeekly",
+    "warnMonthly",
+    "alertThreshold",
+    "alertReset",
+    "alertTight",
+    "alertSpike",
+    "quietEnabled",
+    "quietStart",
+    "quietEnd",
     "burnSpikePct",
     "langOverride",
 ]
@@ -88,7 +101,14 @@ function sanitizeShared(raw) {
     if (!plain(raw)) return out
     for (const key of SHARED_KEYS) {
         const value = raw[key]
-        if (key === "warnThreshold" || key === "burnSpikePct") {
+        if (key === "warnThreshold" || key === "warnRolling" || key === "warnWeekly" || key === "warnMonthly") {
+            if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.min(100, Math.max(0, Math.round(value)))
+        } else if (key === "quietStart" || key === "quietEnd") {
+            if (typeof value === "number" && Number.isFinite(value)) {
+                const hour = Math.round(value)
+                if (hour >= 0 && hour <= 23) out[key] = hour
+            }
+        } else if (key === "burnSpikePct") {
             if (typeof value === "number" && Number.isFinite(value)) out[key] = value
         } else if (key === "identityDisplay") {
             if (value === "full" || value === "masked" || value === "hidden") out[key] = value
@@ -144,6 +164,11 @@ function createAppState(ctx) {
     let refreshing = false
     /** @type {any} */
     let zenActivity = null
+    /** @type {any[]} */
+    let historySnapshots = []
+    let historyLoading = false
+    let historyWanted = false
+    let analyticsWanted = false
     /** @type {any} */
     let updateInfo = null
     let updateBusy = false
@@ -334,6 +359,16 @@ function createAppState(ctx) {
             {
                 alerts: shared.alerts !== false,
                 warnThreshold: Number(shared.warnThreshold),
+                warnRolling: Number(shared.warnRolling),
+                warnWeekly: Number(shared.warnWeekly),
+                warnMonthly: Number(shared.warnMonthly),
+                alertThreshold: shared.alertThreshold !== false,
+                alertReset: shared.alertReset !== false,
+                alertTight: shared.alertTight !== false,
+                alertSpike: shared.alertSpike !== false,
+                quietEnabled: shared.quietEnabled === true,
+                quietStart: Number(shared.quietStart),
+                quietEnd: Number(shared.quietEnd),
                 burnSpikePct: Number(shared.burnSpikePct),
                 systemNotifications: shared.systemNotifications === true,
                 lang: lang(),
@@ -362,6 +397,7 @@ function createAppState(ctx) {
             card = result
             if (!result.stale) staleError = ""
             void loadZenActivity()
+            if (historyWanted) void loadHistory()
             applyAlerts(result)
             bump()
             return
@@ -434,7 +470,7 @@ function createAppState(ctx) {
     }
 
     async function loadZenActivity() {
-        if (disposed || guiPrefs().showZenStats !== true) return
+        if (disposed || (guiPrefs().showZenStats !== true && !analyticsWanted)) return
         if (zenInflight) {
             zenQueued = true
             return
@@ -485,6 +521,27 @@ function createAppState(ctx) {
                 void loadZenActivity()
             }
         }
+    }
+
+    async function loadHistory() {
+        if (disposed || historyLoading) return
+        historyWanted = true
+        historyLoading = true
+        bump()
+        const res = await rpc("history", {})
+        historyLoading = false
+        if (disposed) return
+        if (res.ok && plain(res.data) && Array.isArray(res.data.snapshots)) {
+            historySnapshots = res.data.snapshots
+        }
+        bump()
+    }
+
+    function openAnalytics() {
+        analyticsWanted = true
+        historyWanted = true
+        void loadHistory()
+        void loadZenActivity()
     }
 
     function consoleUrl() {
@@ -571,36 +628,11 @@ function createAppState(ctx) {
         })
         if (!confirmed || disposed) return
         prefsStore.Set(clone(GUI_DEFAULTS))
-        shared = {
-            ...shared,
-            rolling: true,
-            weekly: true,
-            monthly: true,
-            showRemaining: false,
-            alerts: true,
-            systemNotifications: false,
-            identityDisplay: "full",
-            warnThreshold: 80,
-            burnSpikePct: 20,
-            langOverride: "auto",
-        }
+        const sharedDefaults = clone(core.SHARED_PREFS_DEFAULTS)
+        shared = { ...shared, ...sharedDefaults }
         schedulePoll()
         bump()
-        await Promise.all([
-            setAutoUpdate(true),
-            setShared({
-                rolling: true,
-                weekly: true,
-                monthly: true,
-                showRemaining: false,
-                alerts: true,
-                systemNotifications: false,
-                identityDisplay: "full",
-                warnThreshold: 80,
-                burnSpikePct: 20,
-                langOverride: "auto",
-            }),
-        ])
+        await Promise.all([setAutoUpdate(true), setShared(sharedDefaults)])
         if (disposed) return
         toast.Show({ variant: "success", title: t("settings.resetDone") })
     }
@@ -691,6 +723,9 @@ function createAppState(ctx) {
         staleError: () => staleError,
         refreshing: () => refreshing,
         zenActivity: () => zenActivity,
+        historySnapshots: () => historySnapshots,
+        historyLoading: () => historyLoading,
+        openAnalytics,
         updateInfo: () => updateInfo,
         updateBusy: () => updateBusy,
         refresh,

@@ -4,13 +4,17 @@ import {
   CodedError,
   accountKey,
   attachHistoryDeltas,
+  buildDailyHistory,
   buildSparklinePoints,
+  buildUsageHeatmap,
   compareSemver,
   detectBurnSpike,
+  detectUsageResets,
   emptyCard,
   errorText,
   estimateWindowPace,
   filterStripRows,
+  inQuietHours,
   isAuthError,
   isNewerVersion,
   newAlerts,
@@ -28,6 +32,7 @@ import {
   shouldHideStrip,
   summarizeStatsByProvider,
   tightestRow,
+  windowBudget,
   windowElapsedRatio,
   windowVerdict,
 } from "./index.ts"
@@ -550,6 +555,125 @@ test("emptyCard remains plain data", () => {
   assert.equal(card.ok, false)
   assert.deepEqual(card.rows, [])
   assert.equal(card.error, "boom")
+})
+
+test("recordUsageSnapshot keeps 40 days at tiered resolution", () => {
+  const now = 1_800_000_000_000
+  const day = 86_400_000
+  const hour = 3_600_000
+  const row = { key: "rolling" as const, label: "5h", used: 11, status: "ok", resetsAt: "", resetsIn: "" }
+  const hourlyBase = now - 5 * day
+  const sixHourBase = now - 10 * day
+  const resets = { rolling: now + hour }
+  const history = [
+    { at: now - 45 * day, rolling: 1 },
+    { at: sixHourBase, rolling: 5, resets },
+    { at: sixHourBase + 10 * 60_000, rolling: 6, resets },
+    { at: sixHourBase + 2 * hour, rolling: 7, resets },
+    { at: hourlyBase, rolling: 8, resets },
+    { at: hourlyBase + 10 * 60_000, rolling: 9, resets },
+    { at: hourlyBase + 2 * hour, rolling: 10, resets },
+    { at: now - 23 * hour, rolling: 10, resets },
+    { at: now - 23 * hour + 10 * 60_000, rolling: 11, resets },
+  ]
+  const next = recordUsageSnapshot(history, [row], now)
+  assert.equal(next.some((s) => s.at === now - 45 * day), false)
+  assert.equal(next.some((s) => s.at === sixHourBase), false, "6-hour buckets keep only the latest point")
+  assert.equal(next.some((s) => s.at === sixHourBase + 10 * 60_000), false)
+  assert.ok(next.some((s) => s.at === sixHourBase + 2 * hour))
+  assert.equal(next.some((s) => s.at === hourlyBase), false, "hourly buckets keep only the latest point")
+  assert.ok(next.some((s) => s.at === hourlyBase + 10 * 60_000))
+  assert.ok(next.some((s) => s.at === hourlyBase + 2 * hour))
+  assert.ok(next.some((s) => s.at === now - 23 * hour))
+  assert.ok(next.some((s) => s.at === now - 23 * hour + 10 * 60_000))
+})
+
+test("windowBudget computes safe daily/hourly spend and projected usage", () => {
+  const now = 1_700_000_000_000
+  const weekMs = 7 * 86_400_000
+  const weekly = {
+    key: "weekly" as const,
+    label: "1w",
+    used: 30,
+    status: "ok",
+    resetsAt: "Sun",
+    resetsAtMs: now + weekMs * 0.5,
+    resetsIn: "3d 12h",
+  }
+  const budget = windowBudget(weekly, now)
+  assert.ok(budget)
+  assert.equal(budget?.unit, "day")
+  assert.ok(Math.abs((budget?.allowedPerUnit ?? 0) - 20) < 0.05)
+  assert.ok(budget?.currentPerUnit !== null && (budget?.currentPerUnit ?? 0) > 0)
+  assert.equal(budget?.status, "ok")
+
+  const rolling = {
+    key: "rolling" as const,
+    label: "5h",
+    used: 50,
+    status: "ok",
+    resetsAt: "",
+    resetsAtMs: now + 2 * 3_600_000,
+    resetsIn: "2h",
+  }
+  const hourly = windowBudget(rolling, now)
+  assert.equal(hourly?.unit, "hour")
+  assert.ok(Math.abs((hourly?.allowedPerUnit ?? 0) - 25) < 0.1)
+
+  const exhausted = windowBudget({ ...weekly, used: 100, status: "limited" }, now)
+  assert.equal(exhausted?.status, "exhausted")
+  assert.equal(exhausted?.allowedPerUnit, 0)
+})
+
+test("analytics helpers detect resets, daily max buckets, and rolling burn heatmap", () => {
+  const day1 = new Date(2026, 10, 10, 9, 0, 0).getTime()
+  const r1 = day1 + 5 * 3_600_000
+  const r2 = day1 + 2 * 86_400_000 + 5 * 3_600_000
+  const snapshots = [
+    { at: day1, rolling: 10, weekly: 20, monthly: 30, resets: { rolling: r1 } },
+    { at: day1 + 3_600_000, rolling: 20, weekly: 22, monthly: 30, resets: { rolling: r1 } },
+    { at: day1 + 26 * 3_600_000, rolling: 5, weekly: 25, monthly: 31, resets: { rolling: r2 } },
+  ]
+  const resets = detectUsageResets(snapshots)
+  assert.equal(resets.length, 1)
+  assert.equal(resets[0]?.key, "rolling")
+  assert.equal(resets[0]?.at, snapshots[2]!.at)
+
+  const days = buildDailyHistory(snapshots, 2, day1 + 26 * 3_600_000)
+  assert.equal(days.length, 2)
+  assert.equal(days[0]?.rolling, 20)
+  assert.equal(days[0]?.weekly, 22)
+  assert.equal(days[1]?.rolling, 5)
+  assert.deepEqual(days[1]?.resetKeys, ["rolling"])
+
+  const heat = buildUsageHeatmap(snapshots, day1 + 26 * 3_600_000, 28)
+  const day1Date = new Date(snapshots[1]!.at)
+  const row = (day1Date.getDay() + 6) % 7
+  const hour = day1Date.getHours()
+  assert.equal(heat.cells[row]?.[hour], 10)
+  assert.equal(heat.total, 10)
+})
+
+test("inQuietHours handles overnight and daytime ranges", () => {
+  const late = new Date(2026, 0, 1, 23, 0, 0).getTime()
+  const noon = new Date(2026, 0, 1, 12, 0, 0).getTime()
+  assert.equal(inQuietHours(late, 22, 8), true)
+  assert.equal(inQuietHours(noon, 22, 8), false)
+  assert.equal(inQuietHours(noon, 8, 22), true)
+  assert.equal(inQuietHours(late, 8, 22), false)
+  assert.equal(inQuietHours(late, 5, 5), false)
+})
+
+test("newAlerts applies per-window thresholds", () => {
+  const notified = new Map<string, number>()
+  const rows = [
+    { key: "rolling" as const, label: "5h", used: 72, status: "ok", resetsAt: "", resetsIn: "" },
+    { key: "weekly" as const, label: "1w", used: 72, status: "ok", resetsAt: "", resetsIn: "" },
+  ]
+  const fired = newAlerts(rows, notified, 80, { rolling: 70, weekly: 80 })
+  assert.deepEqual(fired.map((r) => r.key), ["rolling"])
+  assert.equal(notified.get("rolling"), 70)
+  assert.equal(notified.get("weekly"), 0)
 })
 
 test("paceSummary exposes margin and time-to-full for hot windows", () => {

@@ -7,6 +7,16 @@ export const SHARED_PREF_KEYS = [
   "systemNotifications",
   "identityDisplay",
   "warnThreshold",
+  "warnRolling",
+  "warnWeekly",
+  "warnMonthly",
+  "alertThreshold",
+  "alertReset",
+  "alertTight",
+  "alertSpike",
+  "quietEnabled",
+  "quietStart",
+  "quietEnd",
   "burnSpikePct",
   "langOverride",
   "autoUpdate",
@@ -23,6 +33,16 @@ export type SharedPrefHandlers = {
   systemNotifications?: (value: boolean) => void
   identityDisplay?: (value: string) => void
   warnThreshold?: (value: number) => void
+  warnRolling?: (value: number) => void
+  warnWeekly?: (value: number) => void
+  warnMonthly?: (value: number) => void
+  alertThreshold?: (value: boolean) => void
+  alertReset?: (value: boolean) => void
+  alertTight?: (value: boolean) => void
+  alertSpike?: (value: boolean) => void
+  quietEnabled?: (value: boolean) => void
+  quietStart?: (value: number) => void
+  quietEnd?: (value: number) => void
   burnSpikePct?: (value: number) => void
   langOverride?: (value: LangChoice) => void
   autoUpdate?: (value: boolean) => void
@@ -61,6 +81,16 @@ export function applySharedPrefs(shared: Record<string, unknown> | null | undefi
   }
   if (typeof shared.identityDisplay === "string") handlers.identityDisplay?.(shared.identityDisplay)
   if (typeof shared.warnThreshold === "number") handlers.warnThreshold?.(shared.warnThreshold)
+  if (typeof shared.warnRolling === "number") handlers.warnRolling?.(shared.warnRolling)
+  if (typeof shared.warnWeekly === "number") handlers.warnWeekly?.(shared.warnWeekly)
+  if (typeof shared.warnMonthly === "number") handlers.warnMonthly?.(shared.warnMonthly)
+  if (typeof shared.alertThreshold === "boolean") handlers.alertThreshold?.(shared.alertThreshold)
+  if (typeof shared.alertReset === "boolean") handlers.alertReset?.(shared.alertReset)
+  if (typeof shared.alertTight === "boolean") handlers.alertTight?.(shared.alertTight)
+  if (typeof shared.alertSpike === "boolean") handlers.alertSpike?.(shared.alertSpike)
+  if (typeof shared.quietEnabled === "boolean") handlers.quietEnabled?.(shared.quietEnabled)
+  if (typeof shared.quietStart === "number") handlers.quietStart?.(shared.quietStart)
+  if (typeof shared.quietEnd === "number") handlers.quietEnd?.(shared.quietEnd)
   if (typeof shared.burnSpikePct === "number") handlers.burnSpikePct?.(shared.burnSpikePct)
   if (isLangChoice(shared.langOverride)) handlers.langOverride?.(shared.langOverride)
   if (typeof shared.autoUpdate === "boolean") handlers.autoUpdate?.(shared.autoUpdate)

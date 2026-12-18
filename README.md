@@ -41,18 +41,21 @@ TUI is intentionally one line in the sidebar:
 - **All OpenCode Go windows**: `5h` / `1w` / `1m` percentages, reset timestamps, countdowns, recent deltas (`+X%`), and a risk-ranked tightest window.
 - **Risk verdicts**: each window says whether it will survive until reset, or roughly when it will hit 100%. A 5h window about to reset no longer hides a weekly window that will actually run out first.
 - **Smart pace & 5h sparkline**: combines window-average and snapshot history to flag coding bursts with a warning icon and renders a real 5h+ trend inside the dialog.
+- **Budget to reset**: safe hourly/daily spend, current pace, and projected usage at reset, shown in the dialog, tooltip, TUI detail, and analytics panel.
+- **Analytics panel**: a dedicated session tab with 14-day usage history, reset markers, a 28-day weekday×hour burn heatmap, current budgets, and model spend for today and the last 7 days (history kept up to 40 days).
+- **Model picker integration**: publishes Go usage to the Desktop model picker header and badges OpenCode Go models when the tightest window reaches its warning threshold.
 - **OpenCode Zen & today**: active Console budgets (`$spent / $limit`), today's Go tokens / Zen USD spend, top models, and a **last-7-days** slice.
 - **Reset-aligned cold start**: persists the last valid snapshot for 0 ms startup, refreshes 3 seconds after any window resets, respects `Retry-After` on `429`/`503`, and slows background polling 3× when minimized.
 
 ### Alerts that reach you
-- Threshold toasts (`50%` / `70%` / `80%` / `90%` / `100%`), quota-reset recovery toasts, fast-burn spike alerts, and **"won't survive until reset"** warnings.
-- **System notifications** when the app is not focused — **off by default**, opt-in, and only for 100% quota (max once per 10 minutes). In-app toasts remain separate.
+- Threshold toasts (`50%` / `70%` / `80%` / `90%` / `100%`), quota-reset recovery toasts, fast-burn spike alerts, and **"won't survive until reset"** warnings, with **separate thresholds for 5h / 1w / 1m** and per-type toggles.
+- **System notifications** when the app is not focused — **off by default**, opt-in, only for 100% quota (max once per 10 minutes), and suppressible during quiet hours. In-app toasts remain separate.
 - Alerts are deduplicated per account/window/reset, persisted in TUI storage across `/reload`, and never fire on stale disk-cache data.
 
 ### Deep customization
-- **Desktop GUI**: window selection, auto-focus, auto-hide below `50%` / `70%` / `80%`, four bar palettes, three densities, indicator styles (`Bar + %`, text, bars), remaining-% mode, reset countdown modes, 24h/12h clocks, per-block dialog toggles, and account identity display (full / masked / hidden).
-- **TUI**: bars, remaining-% mode, window filter, alert threshold, fast-burn sensitivity, mute, hide-strip, plain ASCII, language override, account identity display, and persisted alert state.
-- **GUI ↔ TUI sync**: window filters, `% left`, alerts, thresholds, burn-spike sensitivity, account identity display, and language sync via plugin RPC (or `options` in `opencode.json`).
+- **Desktop GUI**: pick any combination of placements (bottom, session header, titlebar), titlebar detail modes (full, tightest window, percentages only), window selection, auto-focus, auto-hide below `50%` / `70%` / `80%`, four bar palettes, three densities, indicator styles (`Bar + %`, text, bars), remaining-% mode, reset countdown modes, 24h/12h clocks, per-block dialog toggles, and account identity display (full / masked / hidden).
+- **TUI**: bars, remaining-% mode, window filter, per-window alert thresholds, alert types, quiet hours, fast-burn sensitivity, mute, hide-strip, plain ASCII, language override, account identity display, and persisted alert state.
+- **GUI ↔ TUI sync**: window filters, `% left`, alerts, per-window thresholds, alert types, quiet hours, burn-spike sensitivity, account identity display, and language sync via plugin RPC (or `options` in `opencode.json`).
 
 ### Credentials and updates
 - Works with OpenCode Console **OAuth** (`opencode`), saved **API keys** (`opencode-go` / `opencode`), env vars (`OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY`, `OPENCODE_ZEN_API_KEY`), plugin options, `opencode auth export`, and legacy `auth.json`.
@@ -150,12 +153,14 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 
 | Capability | Desktop GUI | TUI |
 |---|---|---|
-| Three windows, pace, sparkline, Zen stats | Yes | Yes (popup) |
+| Three windows, pace, budget, sparkline, Zen stats | Yes | Yes (popup) |
+| Analytics panel (history, heatmap, model spend) | Yes (`AddPanel` tab) | No |
+| Model picker usage & Go model badges | Yes | No |
 | System notifications | Yes | Yes |
 | Bars / remaining % / window filter | Yes | Yes |
-| Alert threshold / burn-spike / mute | Yes | Yes |
+| Per-window thresholds / alert types / quiet hours / mute | Yes | Yes |
 | Account identity (full / masked / hidden) | Yes | Yes |
-| Hide strip / plain ASCII | Placement **Hidden** | Settings |
+| Hide strip / plain ASCII | Placements off | Settings |
 | Palettes, density, auto-hide, 12h clock | Yes | No (24h only) |
 | Settings sync with the other UI | Yes | Yes |
 
@@ -166,7 +171,8 @@ The TUI keybind can be rebound in OpenCode's keymap; `/limits` always works.
 | Placement (Desktop) | Bottom strip, always visible |
 | TUI strip | All three windows, text only, visible |
 | Poll interval | 90s (3× slower when Desktop is minimized) |
-| Alert threshold | 80% and 100% |
+| Alert thresholds | 80% and 100% for each window (5h / 1w / 1m) |
+| Alert types / quiet hours | All types on; quiet hours off (22:00–08:00 when enabled) |
 | System notifications | Off; when enabled, 100% only, max once per 10 min |
 | Account identity | Full; mask or hide in dialog settings (shared with TUI) |
 | Fast-burn spike | +20% in 5–30 min |

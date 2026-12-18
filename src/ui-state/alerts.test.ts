@@ -184,6 +184,58 @@ test("tight pace notifications dedupe by window and reset time", () => {
   assert.equal(nextWindow.notifications.filter((n) => n.kind === "tight").length, 1)
 })
 
+test("per-window thresholds, alert type toggles, and quiet hours gate notifications", () => {
+  const weeklyRow: LimitRow = { key: "weekly", label: "1w", used: 75, status: "ok", resetsAt: "", resetsIn: "2d" }
+  const perWindow = reduceAlerts(
+    createAlertState(),
+    card([row(75), weeklyRow]),
+    prefs({ warnThreshold: 80, warnRolling: 60, warnWeekly: 90, warnMonthly: 90 }),
+    NOW,
+  )
+  assert.deepEqual(
+    perWindow.notifications.map((n) => n.kind),
+    ["threshold"],
+  )
+  assert.match(perWindow.notifications[0]?.text ?? "", /5h/)
+  assert.equal(perWindow.state.notified.rolling, 60)
+  assert.equal(perWindow.state.notified.weekly, 0)
+
+  const suppressed = reduceAlerts(
+    createAlertState(),
+    card([row(50)], { snapshots: [{ at: NOW - 10 * MINUTE, rolling: 10 }] }),
+    prefs({
+      warnThreshold: 40,
+      alertThreshold: false,
+      alertReset: false,
+      alertTight: false,
+      alertSpike: false,
+      burnSpikePct: 20,
+    }),
+    NOW,
+  )
+  assert.deepEqual(suppressed.notifications, [])
+  assert.equal(suppressed.state.notified.rolling, 40)
+  assert.equal(suppressed.state.spikeAt, NOW)
+
+  const quietNow = new Date(2026, 0, 1, 23, 0, 0).getTime()
+  const quiet = reduceAlerts(
+    createAlertState(),
+    card([row(100)]),
+    prefs({ systemNotifications: true, quietEnabled: true, quietStart: 22, quietEnd: 8 }),
+    quietNow,
+  )
+  assert.equal(quiet.notifications.length, 1)
+  assert.equal(quiet.notifications[0]?.attention, false)
+  assert.equal(quiet.state.systemAt, undefined)
+  const daytime = reduceAlerts(
+    createAlertState(),
+    card([row(100)]),
+    prefs({ systemNotifications: true, quietEnabled: true, quietStart: 22, quietEnd: 8 }),
+    new Date(2026, 0, 1, 12, 0, 0).getTime(),
+  )
+  assert.equal(daytime.notifications[0]?.attention, true)
+})
+
 test("createAlertState tolerates old or malformed stored values", () => {
   const restored = createAlertState({
     notified: { rolling: 100, bad: Number.NaN },

@@ -1,8 +1,10 @@
 import {
+  type AlertThresholds,
   type LimitCard,
   type Locale,
   accountKey,
   detectBurnSpike,
+  inQuietHours,
   newAlerts,
   recoveredAlerts,
   windowVerdict,
@@ -25,6 +27,16 @@ export type AlertState = {
 export type AlertPrefs = {
   alerts: boolean
   warnThreshold: number
+  warnRolling?: number
+  warnWeekly?: number
+  warnMonthly?: number
+  alertThreshold?: boolean
+  alertReset?: boolean
+  alertTight?: boolean
+  alertSpike?: boolean
+  quietEnabled?: boolean
+  quietStart?: number
+  quietEnd?: number
   burnSpikePct: number
   systemNotifications: boolean
   lang: Locale
@@ -111,11 +123,22 @@ export function reduceAlerts(
   let systemAt = changedAccount ? undefined : state.systemAt
 
   const notifications: AlertNotification[] = []
+  const thresholds: AlertThresholds = {}
+  if (typeof prefs.warnRolling === "number") thresholds.rolling = prefs.warnRolling
+  if (typeof prefs.warnWeekly === "number") thresholds.weekly = prefs.warnWeekly
+  if (typeof prefs.warnMonthly === "number") thresholds.monthly = prefs.warnMonthly
+  const alertThreshold = prefs.alertThreshold !== false
+  const alertReset = prefs.alertReset !== false
+  const alertTight = prefs.alertTight !== false
+  const alertSpike = prefs.alertSpike !== false
+  const quiet =
+    prefs.quietEnabled === true && inQuietHours(now, prefs.quietStart ?? 22, prefs.quietEnd ?? 8)
 
-  for (const row of newAlerts(card.rows, notified, prefs.warnThreshold)) {
+  for (const row of newAlerts(card.rows, notified, prefs.warnThreshold, thresholds)) {
+    if (!alertThreshold) continue
     const exhaustedNow = row.used >= 100 || row.status === "limited"
     let attention = false
-    if (prefs.systemNotifications && exhaustedNow) {
+    if (prefs.systemNotifications && exhaustedNow && !quiet) {
       if (systemAt === undefined || now - systemAt >= SYSTEM_NOTIFY_INTERVAL_MS) {
         attention = true
         systemAt = now
@@ -130,6 +153,7 @@ export function reduceAlerts(
   }
 
   for (const row of recoveredAlerts(card.rows, exhausted)) {
+    if (!alertReset) continue
     notifications.push({
       kind: "reset",
       variant: "success",
@@ -145,6 +169,7 @@ export function reduceAlerts(
     const signature = String(row.resetsAtMs ?? 0)
     if (risk[id] === signature) continue
     risk[id] = signature
+    if (!alertTight) continue
     notifications.push({ kind: "tight", variant: "warning", text: windowVerdictText(verdict, prefs.lang), attention: false })
   }
 
@@ -152,12 +177,14 @@ export function reduceAlerts(
     const spike = detectBurnSpike(card.rows, card.snapshots, prefs.burnSpikePct, now)
     if (spike) {
       spikeAt = now
-      notifications.push({
-        kind: "spike",
-        variant: "warning",
-        text: burnSpikeMessage(spike, prefs.lang),
-        attention: false,
-      })
+      if (alertSpike) {
+        notifications.push({
+          kind: "spike",
+          variant: "warning",
+          text: burnSpikeMessage(spike, prefs.lang),
+          attention: false,
+        })
+      }
     }
   }
 

@@ -31,6 +31,16 @@ type TuiPrefs = VisibleWindows & {
   showBars?: boolean
   showRemaining?: boolean
   warnThreshold?: number
+  warnRolling?: number
+  warnWeekly?: number
+  warnMonthly?: number
+  alertThreshold?: boolean
+  alertReset?: boolean
+  alertTight?: boolean
+  alertSpike?: boolean
+  quietEnabled?: boolean
+  quietStart?: number
+  quietEnd?: number
   burnSpikePct?: number
   langOverride?: string
   alerts?: boolean
@@ -57,6 +67,16 @@ export default Plugin.define({
         showBars: false,
         showRemaining: false,
         warnThreshold: 80,
+        warnRolling: 80,
+        warnWeekly: 80,
+        warnMonthly: 80,
+        alertThreshold: true,
+        alertReset: true,
+        alertTight: true,
+        alertSpike: true,
+        quietEnabled: false,
+        quietStart: 22,
+        quietEnd: 8,
         burnSpikePct: 20,
         langOverride: "auto",
         alerts: true,
@@ -77,6 +97,11 @@ export default Plugin.define({
     const showBars = () => tuiPrefs.showBars === true
     const showRemaining = () => tuiPrefs.showRemaining === true
     const warnAt = () => (typeof tuiPrefs.warnThreshold === "number" ? tuiPrefs.warnThreshold : 80)
+    const warnFor = (key: "rolling" | "weekly" | "monthly") => {
+      const raw = key === "rolling" ? tuiPrefs.warnRolling : key === "weekly" ? tuiPrefs.warnWeekly : tuiPrefs.warnMonthly
+      return typeof raw === "number" ? raw : warnAt()
+    }
+    const warnThresholds = () => ({ rolling: warnFor("rolling"), weekly: warnFor("weekly"), monthly: warnFor("monthly") })
     const spikeAt = () => (typeof tuiPrefs.burnSpikePct === "number" ? tuiPrefs.burnSpikePct : 20)
     const alertsOn = () => tuiPrefs.alerts !== false
 
@@ -128,6 +153,36 @@ export default Plugin.define({
             warnThreshold: (value) => {
               d.warnThreshold = value
             },
+            warnRolling: (value) => {
+              d.warnRolling = value
+            },
+            warnWeekly: (value) => {
+              d.warnWeekly = value
+            },
+            warnMonthly: (value) => {
+              d.warnMonthly = value
+            },
+            alertThreshold: (value) => {
+              d.alertThreshold = value
+            },
+            alertReset: (value) => {
+              d.alertReset = value
+            },
+            alertTight: (value) => {
+              d.alertTight = value
+            },
+            alertSpike: (value) => {
+              d.alertSpike = value
+            },
+            quietEnabled: (value) => {
+              d.quietEnabled = value
+            },
+            quietStart: (value) => {
+              d.quietStart = value
+            },
+            quietEnd: (value) => {
+              d.quietEnd = value
+            },
             burnSpikePct: (value) => {
               d.burnSpikePct = value
             },
@@ -164,6 +219,16 @@ export default Plugin.define({
         {
           alerts: alertsOn(),
           warnThreshold: warnAt(),
+          warnRolling: warnFor("rolling"),
+          warnWeekly: warnFor("weekly"),
+          warnMonthly: warnFor("monthly"),
+          alertThreshold: tuiPrefs.alertThreshold !== false,
+          alertReset: tuiPrefs.alertReset !== false,
+          alertTight: tuiPrefs.alertTight !== false,
+          alertSpike: tuiPrefs.alertSpike !== false,
+          quietEnabled: tuiPrefs.quietEnabled === true,
+          quietStart: typeof tuiPrefs.quietStart === "number" ? tuiPrefs.quietStart : 22,
+          quietEnd: typeof tuiPrefs.quietEnd === "number" ? tuiPrefs.quietEnd : 8,
           burnSpikePct: spikeAt(),
           systemNotifications: tuiPrefs.systemNotifications === true,
           lang: lang(),
@@ -404,6 +469,7 @@ export default Plugin.define({
         warnAt(),
         tuiPrefs.plain === true,
         compact,
+        warnThresholds(),
       )
       const age = relativeAge(current.checkedAtMs, Date.now(), lang())
       return current.ok && (staleError() || current.stale) ? `${base} (${age || copy().stalePrefix})` : base
@@ -415,8 +481,11 @@ export default Plugin.define({
       if (!current.ok) return ctx.theme.text.feedback.error.base
       const max = current.rows.reduce((acc, row) => Math.max(acc, row.used), 0)
       if (max >= 100) return ctx.theme.text.feedback.error.base
-      const w = warnAt()
-      if (w > 0 && max >= w) return ctx.theme.text.feedback.warning.base
+      const warned = current.rows.some((row) => {
+        const w = row.key ? warnFor(row.key) : warnAt()
+        return w > 0 && row.used >= w
+      })
+      if (warned) return ctx.theme.text.feedback.warning.base
       if (staleError() || current.stale) return ctx.theme.text.muted
       return ctx.theme.text.base
     }
@@ -550,7 +619,11 @@ export default Plugin.define({
                   { title: c.toggleBars(!showBars()), value: "bars" },
                   { title: c.toggleRemaining(!showRemaining()), value: "remaining" },
                   { title: c.pickWindows, value: "windows" },
-                  { title: c.thresholdItem(warnAt()), value: "threshold" },
+                  { title: c.thresholdItem("5h", warnFor("rolling")), value: "threshold:rolling" },
+                  { title: c.thresholdItem("1w", warnFor("weekly")), value: "threshold:weekly" },
+                  { title: c.thresholdItem("1m", warnFor("monthly")), value: "threshold:monthly" },
+                  { title: c.alertTypesItem, value: "alerttypes" },
+                  { title: c.quietItem(tuiPrefs.quietEnabled === true, tuiPrefs.quietStart ?? 22, tuiPrefs.quietEnd ?? 8), value: "quiet" },
                   { title: c.spikeItem(spikeAt()), value: "spike" },
                   { title: c.toggleAlerts(alertsOn()), value: "alerts" },
                   { title: c.toggleSystemNotify(tuiPrefs.systemNotifications === true), value: "system" },
@@ -575,13 +648,100 @@ export default Plugin.define({
                 pushSharedPrefs({ showRemaining: next })
               } else if (action === "windows") {
                 await pickWindows()
-              } else if (action === "threshold") {
+              } else if (action.startsWith("threshold:")) {
+                const key = action.slice("threshold:".length) as "rolling" | "weekly" | "monthly"
                 const values = [50, 70, 80, 90, 0]
-                const next = values[(values.indexOf(warnAt()) + 1) % values.length] ?? 80
+                const current = warnFor(key)
+                const next = values[(values.indexOf(current) + 1) % values.length] ?? 80
                 await setTuiPrefs((d) => {
-                  d.warnThreshold = next
+                  if (key === "rolling") d.warnRolling = next
+                  else if (key === "weekly") d.warnWeekly = next
+                  else d.warnMonthly = next
                 })
-                pushSharedPrefs({ warnThreshold: next })
+                if (key === "rolling") pushSharedPrefs({ warnRolling: next })
+                else if (key === "weekly") pushSharedPrefs({ warnWeekly: next })
+                else pushSharedPrefs({ warnMonthly: next })
+              } else if (action === "alerttypes") {
+                for (;;) {
+                  const c = copy()
+                  const picked = await ctx.ui.dialog.select<string>({
+                    title: c.alertTypesTitle,
+                    options: [
+                      { title: c.toggleAlertThreshold(tuiPrefs.alertThreshold !== false), value: "threshold" },
+                      { title: c.toggleAlertReset(tuiPrefs.alertReset !== false), value: "reset" },
+                      { title: c.toggleAlertTight(tuiPrefs.alertTight !== false), value: "tight" },
+                      { title: c.toggleAlertSpike(tuiPrefs.alertSpike !== false), value: "spike" },
+                      { title: c.back, value: "back" },
+                    ],
+                  })
+                  if (!picked || picked === "back") break
+                  if (picked === "threshold") {
+                    const next = tuiPrefs.alertThreshold === false
+                    await setTuiPrefs((d) => {
+                      d.alertThreshold = next
+                    })
+                    pushSharedPrefs({ alertThreshold: next })
+                  } else if (picked === "reset") {
+                    const next = tuiPrefs.alertReset === false
+                    await setTuiPrefs((d) => {
+                      d.alertReset = next
+                    })
+                    pushSharedPrefs({ alertReset: next })
+                  } else if (picked === "tight") {
+                    const next = tuiPrefs.alertTight === false
+                    await setTuiPrefs((d) => {
+                      d.alertTight = next
+                    })
+                    pushSharedPrefs({ alertTight: next })
+                  } else if (picked === "spike") {
+                    const next = tuiPrefs.alertSpike === false
+                    await setTuiPrefs((d) => {
+                      d.alertSpike = next
+                    })
+                    pushSharedPrefs({ alertSpike: next })
+                  }
+                }
+              } else if (action === "quiet") {
+                for (;;) {
+                  const c = copy()
+                  const start = typeof tuiPrefs.quietStart === "number" ? tuiPrefs.quietStart : 22
+                  const end = typeof tuiPrefs.quietEnd === "number" ? tuiPrefs.quietEnd : 8
+                  const picked = await ctx.ui.dialog.select<string>({
+                    title: c.quietTitle,
+                    options: [
+                      { title: c.toggleQuiet(tuiPrefs.quietEnabled === true), value: "enabled" },
+                      { title: c.quietStartItem(start), value: "start" },
+                      { title: c.quietEndItem(end), value: "end" },
+                      { title: c.back, value: "back" },
+                    ],
+                  })
+                  if (!picked || picked === "back") break
+                  if (picked === "enabled") {
+                    const next = tuiPrefs.quietEnabled !== true
+                    await setTuiPrefs((d) => {
+                      d.quietEnabled = next
+                    })
+                    pushSharedPrefs({ quietEnabled: next })
+                  } else {
+                    const hours = Array.from({ length: 24 }, (_, i) => ({
+                      title: c.hourLabel(i),
+                      value: String(i),
+                    }))
+                    const chosen = await ctx.ui.dialog.select<string>({
+                      title: picked === "start" ? c.quietStartPick : c.quietEndPick,
+                      options: hours,
+                    })
+                    if (chosen === null || chosen === undefined) continue
+                    const hour = Number(chosen)
+                    if (!Number.isInteger(hour) || hour < 0 || hour > 23) continue
+                    await setTuiPrefs((d) => {
+                      if (picked === "start") d.quietStart = hour
+                      else d.quietEnd = hour
+                    })
+                    if (picked === "start") pushSharedPrefs({ quietStart: hour })
+                    else pushSharedPrefs({ quietEnd: hour })
+                  }
+                }
               } else if (action === "spike") {
                 const values = [0, 15, 20, 30]
                 const next = values[(values.indexOf(spikeAt()) + 1) % values.length] ?? 20

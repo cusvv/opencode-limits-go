@@ -21,8 +21,46 @@ export type WindowPace = {
   pctPerHour?: number
 }
 
-const MAX_HISTORY = 240
+const MAX_HISTORY = 1200
+const HISTORY_RETENTION_MS = 40 * 86_400_000
 const MIN_HISTORY_INTERVAL_MS = 5 * 60_000
+const RECENT_FULL_MS = 24 * 3_600_000
+const HOURLY_CUTOFF_MS = 8 * 86_400_000
+const HOUR_MS = 3_600_000
+const SIX_HOURS_MS = 6 * 3_600_000
+
+function compactHistory(history: readonly UsageSnapshot[], now: number): UsageSnapshot[] {
+  const cutoff = now - HISTORY_RETENTION_MS
+  const points = history.filter((s) => typeof s?.at === "number" && s.at <= now && s.at >= cutoff).sort((a, b) => a.at - b.at)
+  const recentCutoff = now - RECENT_FULL_MS
+  const hourlyCutoff = now - HOURLY_CUTOFF_MS
+  const out: UsageSnapshot[] = []
+  let hourBucket = Number.NaN
+  let sixHourBucket = Number.NaN
+  for (const snap of points) {
+    if (snap.at >= recentCutoff) {
+      out.push(snap)
+      continue
+    }
+    const bucketMs = snap.at >= hourlyCutoff ? HOUR_MS : SIX_HOURS_MS
+    const bucket = Math.floor(snap.at / bucketMs)
+    const last = out[out.length - 1]
+    if (bucketMs === HOUR_MS) {
+      if (bucket !== hourBucket || !last) {
+        out.push(snap)
+        hourBucket = bucket
+      } else {
+        out[out.length - 1] = snap
+      }
+    } else if (bucket !== sixHourBucket || !last) {
+      out.push(snap)
+      sixHourBucket = bucket
+    } else {
+      out[out.length - 1] = snap
+    }
+  }
+  return out.slice(-MAX_HISTORY)
+}
 
 export function recordUsageSnapshot(
   history: readonly UsageSnapshot[],
@@ -51,8 +89,7 @@ export function recordUsageSnapshot(
   ) {
     return [...history]
   }
-  const next = [...history.filter((s) => typeof s?.at === "number" && s.at <= now && now - s.at <= 3 * 86_400_000), entry]
-  return next.slice(-MAX_HISTORY)
+  return compactHistory([...history, entry], now)
 }
 
 export function recentWindowDelta(

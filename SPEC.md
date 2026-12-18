@@ -30,7 +30,9 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
   - `accountId` = stable HMAC credential fingerprint; `revision` = credential epoch.
 - Events: `changed {reason: credentials|reset|usage, accountId?, revision?}`, `updated {version}`, `prefsChanged {prefs, autoUpdate}`.
 - `getPrefs`/`setPrefs` exchange shared prefs; `diagnostics` exposes cache/history/prefs/updater summary, never secrets.
+- `history` returns `{ snapshots }` (compacted usage history, no account identity) for the analytics panel.
 - Desktop GUI calls the server through `Server.RpcAsync("opencode-limits-go", ...)`, reads Zen stats through `/api/experimental/*`, and subscribes to no custom RPC events (polls prefs with status and on focus/visibility).
+- Desktop GUI publishes Go usage to the model picker via `Models.SetGoUsage` and badges `opencode-go` catalog models via `Models.SetBadges` while `showModelPicker` is on.
 
 ## Quota windows
 
@@ -44,7 +46,7 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - `lastGood:v1` is row-validated on load; invalid entries are dropped.
 - Credential/config events clear disk cache via storage `remove` or a sentinel fallback, so an old account is never shown as current.
 - `history:v2` stores snapshots with per-window `resets`; snapshots from another reset are ignored for delta/spike.
-- History is tagged with `accountId`; changing account clears it. Alerts are keyed by account + window + reset.
+- History retention is 40 days: full points for 24h, hourly for up to 8 days, 6-hour buckets after that, capped at 1,200 points; account changes clear it.
 - The server retries when the credential epoch changes and never returns the old account's success.
 
 ## Settings
@@ -53,7 +55,8 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - Shared prefs priority: storage > plugin options > defaults.
 - `autoUpdate` is server-owned with options > storage — an intentional exception to the shared-prefs order.
 - A failed pref push shows an error and pulls the server value back; UI never silently keeps a rejected value.
-- GUI-only prefs: placements (any subset of `bottom`, `top`, `titlebar`; legacy `placement` strings migrate), strip style/labels/windows, palette, density, auto-hide, time/reset format, dialog toggles, poll interval; persisted in `Store.Value("prefs")` (one shared object per app).
+- Shared alert prefs add per-window thresholds (`warnRolling`, `warnWeekly`, `warnMonthly`; legacy `warnThreshold` migrates to all three when per-window keys are absent), alert type toggles (`alertThreshold`, `alertReset`, `alertTight`, `alertSpike`), and quiet hours (`quietEnabled`, `quietStart`, `quietEnd`).
+- GUI-only prefs: placements (any subset of `bottom`, `top`, `titlebar`; legacy `placement` strings migrate), `titlebarCompact` (`full|tightest|percent`), strip style/labels/windows, palette, density, auto-hide, time/reset format, dialog toggles (including `dialogBudget`), `showModelPicker`, poll interval; persisted in `Store.Value("prefs")` (one shared object per app).
 - `identityDisplay` is shared: `full`, `masked` (email local part becomes the first character plus `******`), or `hidden` (org/email are replaced with a localized label in GUI/TUI titles).
 
 ## Alerts
@@ -61,7 +64,9 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - One reducer (`ui-state/alerts.ts`) for GUI and TUI; texts come from `present`.
 - Persistence is per surface: TUI storage, GUI store; account change clears state.
 - Stale cards and disabled alerts do not mutate dedupe state.
-- Threshold/reset/spike/risk alerts are in-app toasts. OS notifications are opt-in, 100%-only, and throttled to one per 10 minutes.
+- Threshold/reset/spike/risk alerts are in-app toasts, individually toggleable by type; thresholds are per window. OS notifications are opt-in, 100%-only, throttled to one per 10 minutes, and suppressed during quiet hours (in-app toasts stay on).
+- Budget-to-reset math lives in core (`windowBudget`): safe spend per hour (5h) or day (weekly/monthly), current pace, and projected usage at reset, shown in dialog/tooltip/TUI detail.
+- Analytics helpers in core compute daily history buckets, reset events, and a weekday×hour burn heatmap from snapshots; the GUI analytics panel renders them with Zen model stats.
 
 ## Polling
 
@@ -84,12 +89,12 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - All user copy comes from `i18n`/`present`; UI never renders a machine error code as a sentence (`cardErrorText`).
 - Strip is a native button with `aria-label`; toggles use `aria-pressed`; sparkline uses `role="img"`.
 - TUI strip is compact below 76 columns, hideable, plain-ASCII capable, and resize-reactive.
-- Desktop GUI contributions: commands `limits`/`settings`, `limits` dialog, settings page `opencode-limits-go`, slots `window.bottom`, `session.header`, and `titlebar.end`, each shown when its placement is enabled. Destructive resets use `Dialog.ConfirmAsync`; settings search entries cover every row.
+- Desktop GUI contributions: commands `limits`/`settings`, `limits` dialog, settings page `opencode-limits-go`, analytics panel `opencode-limits-go-analytics` (`AddPanel`, loads history on focus), slots `window.bottom`, `session.header`, and `titlebar.end`, each shown when its placement is enabled. Destructive resets use `Dialog.ConfirmAsync`; settings search entries cover every row.
 - Psychoscript runtime constraints: CommonJS modules only (`gui/package.json` type commonjs), no build at load time; `gui/core.js` is generated and exported as a plain object (no export getters).
 
 ## Testing
 
-- `npm test` runs core/server/ui-state/present and GUI manifest tests (131 tests): parsing, risk/pace, alerts/history, auth sources + CLI cache, redaction, HTTP retry, updater checksums/listing/lock/rollback/dev guards, RPC contract, EN/RU parity.
+- `npm test` runs core/server/ui-state/present and GUI manifest tests (138 tests): parsing, risk/pace, budget/analytics, alerts/history, auth sources + CLI cache, redaction, HTTP retry, updater checksums/listing/lock/rollback/dev guards, RPC contract, EN/RU parity.
 - `npm run build` typechecks TypeScript + `gui/*.js` against contract 1.22 and regenerates `gui/core.js`; CI runs on Linux/Windows/macOS and asserts `gui/core.js` is current on Linux.
 
 ## Known limits

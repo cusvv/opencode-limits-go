@@ -71,6 +71,16 @@ const prefsProperties = {
   systemNotifications: { type: "boolean" },
   identityDisplay: { type: "string", enum: ["full", "masked", "hidden"] },
   warnThreshold: { type: "number" },
+  warnRolling: { type: "number" },
+  warnWeekly: { type: "number" },
+  warnMonthly: { type: "number" },
+  alertThreshold: { type: "boolean" },
+  alertReset: { type: "boolean" },
+  alertTight: { type: "boolean" },
+  alertSpike: { type: "boolean" },
+  quietEnabled: { type: "boolean" },
+  quietStart: { type: "number" },
+  quietEnd: { type: "number" },
   burnSpikePct: { type: "number" },
   langOverride: { type: "string", enum: ["auto", "en", "ru"] },
 } as const
@@ -84,6 +94,16 @@ const prefsRequired = [
   "systemNotifications",
   "identityDisplay",
   "warnThreshold",
+  "warnRolling",
+  "warnWeekly",
+  "warnMonthly",
+  "alertThreshold",
+  "alertReset",
+  "alertTight",
+  "alertSpike",
+  "quietEnabled",
+  "quietStart",
+  "quietEnd",
   "burnSpikePct",
   "langOverride",
 ] as const
@@ -125,6 +145,19 @@ export const Limits = Rpc.define({
         properties: prefsProperties,
       } as const,
       output: prefsOutputSchema,
+    },
+    history: {
+      input: {
+        type: "object",
+        properties: {},
+      } as const,
+      output: {
+        type: "object",
+        properties: {
+          snapshots: { type: "array", items: snapshotSchema },
+        },
+        required: ["snapshots"],
+      } as const,
     },
     updateStatus: {
       input: {
