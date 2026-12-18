@@ -5,7 +5,7 @@
 const core = require("./core.js")
 
 const CONSOLE_URL = "https://opencode.ai/console"
-const PLACEMENTS = ["bottom", "top", "both", "titlebar", "hidden"]
+const PLACEMENTS = ["bottom", "top", "titlebar"]
 const STRIP_MODES = ["selected", "tightest"]
 const PALETTES = ["traffic", "mono", "calm", "stealth"]
 const DENSITIES = ["compact", "normal", "wide"]
@@ -170,7 +170,7 @@ function diagnosticsText(card, prefs, diag, lang, t) {
             ? `source: ${card.source || "unknown"}`
             : `error: ${card?.errorCode ?? "none"}${card && core.cardErrorText(card, lang) ? ` · ${core.cardErrorText(card, lang)}` : ""}`,
         card && card.ok ? `usage: ${card.rows.map((/** @type {any} */ r) => `${r.key ?? r.label}=${r.used}%`).join(", ")}` : "",
-        `placement: ${prefs.placement} · mode: ${prefs.stripMode} · palette: ${prefs.palette}`,
+        `placements: ${(Array.isArray(prefs.placements) ? prefs.placements : []).join(",") || "hidden"} · mode: ${prefs.stripMode} · palette: ${prefs.palette}`,
     ].filter(Boolean)
     if (diag && !diag.error) {
         const cache = diag.cache

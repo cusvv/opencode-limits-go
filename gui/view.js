@@ -105,10 +105,8 @@ function createViews(deps) {
         const t = state.t
         if (!preview) {
             if (state.isAutoHidden()) return null
-            const placement = p.placement
-            if (variant === "bottom" && placement !== "bottom" && placement !== "both") return null
-            if (variant === "top" && placement !== "top" && placement !== "both") return null
-            if (variant === "titlebar" && placement !== "titlebar") return null
+            const placements = Array.isArray(p.placements) ? p.placements : []
+            if (!placements.includes(variant)) return null
             if (variant === "top" && active === false) return null
         }
         const palette = fmt.resolvePalette(p.palette)
@@ -704,9 +702,16 @@ function createViews(deps) {
         const info = state.updateInfo()
         const managed = !!(info && (info.managedByPackageManager || info.managedByDev))
 
+        const placements = Array.isArray(p.placements) ? p.placements : []
+        const placementText =
+            placements.length > 0
+                ? fmt.PLACEMENTS.filter((key) => placements.includes(key))
+                      .map((key) => t(`settings.placement.${key}`))
+                      .join(" + ")
+                : t("settings.placement.none")
         const preview = buildStrip({
             card: PREVIEW_CARD,
-            variant: p.placement === "top" || p.placement === "titlebar" ? "top" : "bottom",
+            variant: placements.includes("top") || placements.includes("titlebar") ? "top" : "bottom",
             preview: true,
         })
         const presetKeys = ["standard", "only5h", "text", "minimal"]
@@ -744,11 +749,27 @@ function createViews(deps) {
             )
         }
 
+        const placementButtons = fmt.PLACEMENTS.map((key) => {
+            const on = placements.includes(key)
+            return ui.button({
+                key,
+                text: t(`settings.placement.${key}`),
+                size: "small",
+                variant: on ? "contrast" : "neutral",
+                onPress: () => {
+                    const next = on
+                        ? placements.filter((/** @type {string} */ item) => item !== key)
+                        : fmt.PLACEMENTS.filter((item) => item === key || placements.includes(item))
+                    state.updateGuiPrefs({ placements: next })
+                },
+            })
+        })
+
         const stripRows = [
             row(
                 "opencode-limits-go-preview",
                 t("settings.preview.label"),
-                t(`settings.placement.${fmt.PLACEMENTS.includes(p.placement) ? p.placement : "bottom"}`),
+                placementText,
                 ui.row({ key: "preview", w: "full", justify: "end", align: "center", py: 4 }, preview ? [preview] : []),
             ),
             row(
@@ -757,13 +778,11 @@ function createViews(deps) {
                 undefined,
                 ui.row({ key: "presets", gap: 4, wrap: true, justify: "end" }, presetButtons),
             ),
-            selectRow(
+            row(
                 "opencode-limits-go-placement",
                 t("settings.placement.title"),
                 t("settings.placement.description"),
-                p.placement,
-                labels("settings.placement")(fmt.PLACEMENTS),
-                (value) => state.updateGuiPrefs({ placement: value }),
+                ui.row({ key: "placements", gap: 4, wrap: true, justify: "end" }, placementButtons),
             ),
             selectRow(
                 "opencode-limits-go-stripmode",

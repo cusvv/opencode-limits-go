@@ -53,7 +53,7 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - Shared prefs priority: storage > plugin options > defaults.
 - `autoUpdate` is server-owned with options > storage — an intentional exception to the shared-prefs order.
 - A failed pref push shows an error and pulls the server value back; UI never silently keeps a rejected value.
-- GUI-only prefs: placement, strip style/labels/windows, palette, density, auto-hide, time/reset format, dialog toggles, poll interval; persisted in `Store.Value("prefs")` (one shared object per app).
+- GUI-only prefs: placements (any subset of `bottom`, `top`, `titlebar`; legacy `placement` strings migrate), strip style/labels/windows, palette, density, auto-hide, time/reset format, dialog toggles, poll interval; persisted in `Store.Value("prefs")` (one shared object per app).
 - `identityDisplay` is shared: `full`, `masked` (email local part becomes the first character plus `******`), or `hidden` (org/email are replaced with a localized label in GUI/TUI titles).
 
 ## Alerts
@@ -84,7 +84,7 @@ OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - All user copy comes from `i18n`/`present`; UI never renders a machine error code as a sentence (`cardErrorText`).
 - Strip is a native button with `aria-label`; toggles use `aria-pressed`; sparkline uses `role="img"`.
 - TUI strip is compact below 76 columns, hideable, plain-ASCII capable, and resize-reactive.
-- Desktop GUI contributions: commands `limits`/`settings`, `limits` dialog, settings page `opencode-limits-go`, slots `window.bottom`, `session.header`, and `titlebar.end` when placement is `titlebar`. Destructive resets use `Dialog.ConfirmAsync`; settings search entries cover every row.
+- Desktop GUI contributions: commands `limits`/`settings`, `limits` dialog, settings page `opencode-limits-go`, slots `window.bottom`, `session.header`, and `titlebar.end`, each shown when its placement is enabled. Destructive resets use `Dialog.ConfirmAsync`; settings search entries cover every row.
 - Psychoscript runtime constraints: CommonJS modules only (`gui/package.json` type commonjs), no build at load time; `gui/core.js` is generated and exported as a plain object (no export getters).
 
 ## Testing

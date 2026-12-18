@@ -9,7 +9,7 @@ const PREFS_STORE = "prefs"
 const ALERTS_STORE = "alerts"
 
 const GUI_DEFAULTS = {
-    placement: "bottom",
+    placements: ["bottom"],
     showBars: true,
     showPercent: true,
     showLabels: true,
@@ -47,14 +47,31 @@ function clone(value) {
     return JSON.parse(JSON.stringify(value))
 }
 
+/** @param {any} value */
+function normalizePlacements(value) {
+    if (typeof value === "string") {
+        if (value === "both") return ["bottom", "top"]
+        if (value === "bottom" || value === "top" || value === "titlebar") return [value]
+        return []
+    }
+    if (!Array.isArray(value)) return ["bottom"]
+    /** @type {string[]} */
+    const out = []
+    for (const item of value) {
+        if (typeof item === "string" && fmt.PLACEMENTS.includes(item) && !out.includes(item)) out.push(item)
+    }
+    return out
+}
+
 /** @param {any} raw */
 function mergeGuiPrefs(raw) {
     /** @type {Record<string, any>} */
-    const out = { ...GUI_DEFAULTS }
+    const out = { ...GUI_DEFAULTS, placements: [...GUI_DEFAULTS.placements] }
     if (raw && typeof raw === "object") {
         for (const key of Object.keys(GUI_DEFAULTS)) {
             if (raw[key] !== undefined) out[key] = raw[key]
         }
+        out.placements = normalizePlacements(raw.placements !== undefined ? raw.placements : raw.placement)
     }
     return out
 }
@@ -222,6 +239,7 @@ function createAppState(ctx) {
     /** @param {Record<string, any>} patch */
     function updateGuiPrefs(patch) {
         const next = { ...guiPrefs(), ...patch }
+        if (patch.placements !== undefined) next.placements = normalizePlacements(patch.placements)
         prefsStore.Set(next)
         if (patch.pollSeconds !== undefined) schedulePoll()
         if (patch.showZenStats === true) void loadZenActivity()
@@ -700,6 +718,7 @@ module.exports = {
     GUI_DEFAULTS,
     SHARED_KEYS,
     createAppState,
+    normalizePlacements,
     mergeGuiPrefs,
     sanitizeShared,
     unwrapRpc,
