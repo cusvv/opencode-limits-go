@@ -189,7 +189,14 @@ function createViews(deps) {
                     )
                 }
                 if (p.showPaceIcon && isHot(row, now, card)) {
-                    rowChildren.push(ui.text("⚡", { key: "hot", size: 10, color: "status-warning" }))
+                    rowChildren.push(
+                        ui.icon("bolt", {
+                            key: "hot",
+                            size: 11,
+                            color: "status-warning",
+                            help: t("limits.paceHint"),
+                        }),
+                    )
                 }
                 content.push(ui.row({ key: row.key ?? row.label, align: "center", gap: 5 }, rowChildren))
             }
@@ -402,7 +409,14 @@ function createViews(deps) {
                     )
                 }
                 if (rowPace && rowPace.kind === "hot") {
-                    rowChildren.push(ui.text("⚡", { key: "hot", size: 11, color: "status-warning", help: t("limits.paceHint") }))
+                    rowChildren.push(
+                        ui.icon("bolt", {
+                            key: "hot",
+                            size: 12,
+                            color: "status-warning",
+                            help: t("limits.paceHint"),
+                        }),
+                    )
                 }
                 body.push(ui.row({ key: row.key ?? row.label, align: "center", gap: 8 }, rowChildren))
             }

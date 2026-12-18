@@ -40,7 +40,7 @@ TUI is intentionally one line in the sidebar:
 ### Quota & pace intelligence
 - **All OpenCode Go windows**: `5h` / `1w` / `1m` percentages, reset timestamps, countdowns, recent deltas (`+X%`), and a risk-ranked tightest window.
 - **Risk verdicts**: each window says whether it will survive until reset, or roughly when it will hit 100%. A 5h window about to reset no longer hides a weekly window that will actually run out first.
-- **Smart pace & 5h sparkline**: combines window-average and snapshot history to detect coding bursts (`⚡`) and renders a real 5h+ trend inside the dialog.
+- **Smart pace & 5h sparkline**: combines window-average and snapshot history to flag coding bursts with a warning icon and renders a real 5h+ trend inside the dialog.
 - **OpenCode Zen & today**: active Console budgets (`$spent / $limit`), today's Go tokens / Zen USD spend, top models, and a **last-7-days** slice.
 - **Reset-aligned cold start**: persists the last valid snapshot for 0 ms startup, refreshes 3 seconds after any window resets, respects `Retry-After` on `429`/`503`, and slows background polling 3× when minimized.
 
