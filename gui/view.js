@@ -485,6 +485,7 @@ function createViews(deps) {
                                     kind: "sparkline",
                                     series: [{ values, color: fmt.tone(data.max, palette, sparkTone) }],
                                     h: 26,
+                                    height: 26,
                                     w: "full",
                                 }),
                             ],
@@ -777,15 +778,6 @@ function createViews(deps) {
                     color: "status-warning",
                 },
             ]
-            const legend = ui.row(
-                { key: "legend", gap: 10, wrap: true, align: "center" },
-                series.map((item) =>
-                    ui.row({ key: `legend-${item.name}`, gap: 4, align: "center" }, [
-                        ui.box({ key: "dot", w: 8, h: 8, radius: 99, fill: item.color }),
-                        ui.text(`${item.name}`, { key: "label", size: 10, color: "text-weak" }),
-                    ]),
-                ),
-            )
             const resetStrip = ui.row(
                 { key: "reset-strip", w: "full", gap: 2, align: "center" },
                 days.map((/** @type {any} */ d, /** @type {number} */ index) =>
@@ -825,9 +817,9 @@ function createViews(deps) {
                             series,
                             range: [0, 100],
                             h: 150,
+                            height: 150,
                             w: "full",
                         }),
-                        legend,
                         ui.text(t("analytics.resetMarkers"), { key: "reset-title", size: 10, color: "text-weak" }),
                         resetStrip,
                         ui.text(recentResets || t("analytics.noResets"), {
@@ -842,7 +834,7 @@ function createViews(deps) {
             )
 
             const heat = core.buildUsageHeatmap(snapshots, now, 28)
-            const cellSize = props && props.width && props.width < 340 ? 7 : 9
+            const cellHeight = props && props.width && props.width < 340 ? 8 : 11
             const maxHeat = heat.max > 0 ? heat.max : 1
             /** @type {UiNode[]} */
             const heatRows = []
@@ -870,8 +862,9 @@ function createViews(deps) {
                     cells.push(
                         ui.box({
                             key: `cell-${hour}`,
-                            w: cellSize,
-                            h: cellSize,
+                            grow: 1,
+                            minW: 4,
+                            h: cellHeight,
                             radius: 2,
                             fill,
                             opacity: value > 0 ? 0.2 + 0.8 * ratio : 1,
@@ -879,8 +872,24 @@ function createViews(deps) {
                         }),
                     )
                 }
-                heatRows.push(ui.row({ key: `heat-${weekday}`, gap: 2, align: "center" }, cells))
+                heatRows.push(ui.row({ key: `heat-${weekday}`, w: "full", gap: 2, align: "center" }, cells))
             }
+            const hourTicks = ui.row(
+                { key: "heat-hours", w: "full", gap: 2, align: "center" },
+                [
+                    ui.spacer({ key: "spacer", w: 28 }),
+                    ...Array.from({ length: 24 }, (_, hour) =>
+                        ui.text(hour % 6 === 0 ? String(hour).padStart(2, "0") : "", {
+                            key: `hour-${hour}`,
+                            grow: 1,
+                            minW: 4,
+                            size: 9,
+                            color: "text-weak",
+                            tabular: true,
+                        }),
+                    ),
+                ],
+            )
             body.push(
                 ui.col(
                     { key: "analytics-heatmap", gap: 4, pad: 10, px: 12, radius: 8, border: "border-weak", fill: "surface-1" },
@@ -888,6 +897,7 @@ function createViews(deps) {
                         ui.text(t("analytics.heatmapTitle"), { key: "title", size: 11, weight: "medium", color: "text-strong" }),
                         ui.text(t("analytics.heatmapHint"), { key: "hint", size: 10, color: "text-weak", wrap: true }),
                         ...heatRows,
+                        hourTicks,
                         ui.text(
                             heat.total > 0
                                 ? t("analytics.heatmapTotal", { total: Math.round(heat.total) })
