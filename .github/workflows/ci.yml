@@ -25,6 +25,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Verify prebuilt GUI bundle is up to date
+      - name: Verify generated GUI core is up to date
         if: runner.os == 'Linux'
-        run: git diff --exit-code dist/gui-experimental.cjs
+        run: git diff --exit-code gui/core.js

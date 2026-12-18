@@ -5,14 +5,7 @@ import path from "node:path"
 
 const UPDATE_LOCK = ".update.lock"
 const LOCK_STALE_MS = 15 * 60_000
-const TOP_LEVEL_FILES = [
-  "package.json",
-  "README.md",
-  "LICENSE",
-  "tsconfig.json",
-  "tsconfig.gui.json",
-  "vite.config.ts",
-] as const
+const TOP_LEVEL_FILES = ["package.json", "README.md", "LICENSE", "tsconfig.json"] as const
 
 export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
@@ -138,10 +131,13 @@ export async function backupPlugin(destRoot: string, backupRoot: string): Promis
   if (await exists(path.join(destRoot, "src"))) {
     await cp(path.join(destRoot, "src"), path.join(backupRoot, "src"), { recursive: true, force: true })
   }
-  const gui = path.join(destRoot, "dist", "gui-experimental.cjs")
-  if (await exists(gui)) {
+  if (await exists(path.join(destRoot, "gui"))) {
+    await cp(path.join(destRoot, "gui"), path.join(backupRoot, "gui"), { recursive: true, force: true })
+  }
+  const legacyGui = path.join(destRoot, "dist", "gui-experimental.cjs")
+  if (await exists(legacyGui)) {
     await mkdir(path.join(backupRoot, "dist"), { recursive: true })
-    await cp(gui, path.join(backupRoot, "dist", "gui-experimental.cjs"), { force: true })
+    await cp(legacyGui, path.join(backupRoot, "dist", "gui-experimental.cjs"), { force: true })
   }
 }
 
@@ -161,13 +157,19 @@ export async function restorePlugin(backupRoot: string, destRoot: string): Promi
   } else {
     await rm(destSrc, { recursive: true, force: true })
   }
-  const gui = path.join(backupRoot, "dist", "gui-experimental.cjs")
-  const destGui = path.join(destRoot, "dist", "gui-experimental.cjs")
-  if (await exists(gui)) {
-    await mkdir(path.dirname(destGui), { recursive: true })
-    await cp(gui, destGui, { force: true })
+  const guiBackup = path.join(backupRoot, "gui")
+  const destGuiDir = path.join(destRoot, "gui")
+  await rm(destGuiDir, { recursive: true, force: true })
+  if (await exists(guiBackup)) {
+    await cp(guiBackup, destGuiDir, { recursive: true, force: true })
+  }
+  const legacyBackup = path.join(backupRoot, "dist", "gui-experimental.cjs")
+  const legacyDest = path.join(destRoot, "dist", "gui-experimental.cjs")
+  if (await exists(legacyBackup)) {
+    await mkdir(path.dirname(legacyDest), { recursive: true })
+    await cp(legacyBackup, legacyDest, { force: true })
   } else {
-    await rm(destGui, { force: true })
+    await rm(legacyDest, { force: true })
   }
 }
 
@@ -181,11 +183,10 @@ export async function copyVerifiedPlugin(srcRoot: string, destRoot: string): Pro
     }
   }
 
-  const destDist = path.join(destRoot, "dist")
-  await mkdir(destDist, { recursive: true })
-  await cp(path.join(srcRoot, "dist", "gui-experimental.cjs"), path.join(destDist, "gui-experimental.cjs"), {
-    force: true,
-  })
+  const destGui = path.join(destRoot, "gui")
+  await rm(destGui, { recursive: true, force: true })
+  await cp(path.join(srcRoot, "gui"), destGui, { recursive: true, force: true })
+  await rm(path.join(destRoot, "dist", "gui-experimental.cjs"), { force: true })
 
   await syncSourceTree(path.join(srcRoot, "src"), path.join(destRoot, "src"))
   await cp(path.join(srcRoot, "package.json"), path.join(destRoot, "package.json"), { force: true })

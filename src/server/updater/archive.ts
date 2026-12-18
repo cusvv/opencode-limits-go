@@ -172,7 +172,8 @@ export async function findVerifiedPluginRoot(extractDir: string): Promise<string
     if (!pkg || pkg.name !== "opencode-limits-go") continue
     const hasIndex = await exists(path.join(dir, "src", "index.ts"))
     const hasTui = await exists(path.join(dir, "src", "tui.tsx"))
-    const hasGui = await exists(path.join(dir, "dist", "gui-experimental.cjs"))
+    const hasGui =
+      (await exists(path.join(dir, "gui", "plugin.toml"))) && (await exists(path.join(dir, "gui", "init.js")))
     if (hasIndex && hasTui && hasGui) return dir
   }
 

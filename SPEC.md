@@ -2,7 +2,7 @@
 
 ## Purpose
 
-OpenCode v2.3+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in Desktop GUI and TUI, with pace, risk verdicts, alerts, and OpenCode Zen/today stats. Cards are language-neutral; UIs localize on render.
+OpenCode v2.6+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in Desktop GUI and TUI, with pace, risk verdicts, alerts, and OpenCode Zen/today stats. Cards are language-neutral; UIs localize on render.
 
 ## Layers
 
@@ -16,7 +16,9 @@ OpenCode v2.3+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - `src/server/credentials/` — `auth.ts` facade + identity/resolver/sources.
 - `src/server/updater/` — release check, archive validation, install/rollback.
 - `src/server/api.ts`, `log.ts`, `platform.ts` — HTTP, logging, platform helpers.
-- `src/gui/`, `src/tui/` — presentation only; `src/index.ts` — wiring, timers, RPC handlers.
+- `gui/` — Psychoscript desktop GUI: `plugin.toml` (contract 1.22, `server-rpc`), `init.js` contributions, `state.js` RPC/polling/alerts, `view.js` `ui.*` builders, `format.js`, generated `core.js`.
+- `src/gui-psycho/` — `core-entry.ts` bundled by esbuild into `gui/core.js` (reuses tested core/present/alerts/i18n); `i18n.ts` GUI copy.
+- `src/tui/` — terminal UI presentation; `src/index.ts` — wiring, timers, RPC handlers.
 
 ## Contract
 
@@ -28,6 +30,7 @@ OpenCode v2.3+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
   - `accountId` = stable HMAC credential fingerprint; `revision` = credential epoch.
 - Events: `changed {reason: credentials|reset|usage, accountId?, revision?}`, `updated {version}`, `prefsChanged {prefs, autoUpdate}`.
 - `getPrefs`/`setPrefs` exchange shared prefs; `diagnostics` exposes cache/history/prefs/updater summary, never secrets.
+- Desktop GUI calls the server through `Server.RpcAsync("opencode-limits-go", ...)`, reads Zen stats through `/api/experimental/*`, and subscribes to no custom RPC events (polls prefs with status and on focus/visibility).
 
 ## Quota windows
 
@@ -50,7 +53,7 @@ OpenCode v2.3+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - Shared prefs priority: storage > plugin options > defaults.
 - `autoUpdate` is server-owned with options > storage — an intentional exception to the shared-prefs order.
 - A failed pref push shows an error and pulls the server value back; UI never silently keeps a rejected value.
-- GUI-only prefs: palette, density, placement, time/reset format, dialog toggles, poll interval.
+- GUI-only prefs: placement, strip style/labels/windows, palette, density, auto-hide, time/reset format, dialog toggles, poll interval; persisted in `Store.Value("prefs")` (one shared object per app).
 - `identityDisplay` is shared: `full`, `masked` (email local part becomes the first character plus `******`), or `hidden` (org/email are replaced with a localized label in GUI/TUI titles).
 
 ## Alerts
@@ -81,16 +84,17 @@ OpenCode v2.3+ plugin (Node >= 20) showing OpenCode Go quota (5h / 1w / 1m) in D
 - All user copy comes from `i18n`/`present`; UI never renders a machine error code as a sentence (`cardErrorText`).
 - Strip is a native button with `aria-label`; toggles use `aria-pressed`; sparkline uses `role="img"`.
 - TUI strip is compact below 76 columns, hideable, plain-ASCII capable, and resize-reactive.
-- Destructive resets require confirmation; Desktop settings search indexes every visible setting.
+- Desktop GUI contributions: commands `limits`/`settings`, `limits` dialog, settings page `opencode-limits-go`, slots `window.bottom` and `session.header`, titlebar item when placement is `titlebar`. Destructive resets use `Dialog.ConfirmAsync`; settings search entries cover every row.
+- Psychoscript runtime constraints: CommonJS modules only (`gui/package.json` type commonjs), no build at load time; `gui/core.js` is generated and exported as a plain object (no export getters).
 
 ## Testing
 
-- `npm test` runs core/server/ui-state/present (129 tests): parsing, risk/pace, alerts/history, auth sources + CLI cache, redaction, HTTP retry, updater checksums/listing/lock/rollback/dev guards, RPC contract, EN/RU parity.
-- `npm run build` typechecks both tsconfigs and regenerates `dist/gui-experimental.cjs`; CI runs on Linux/Windows/macOS and asserts the bundle is current on Linux.
+- `npm test` runs core/server/ui-state/present and GUI manifest tests (131 tests): parsing, risk/pace, alerts/history, auth sources + CLI cache, redaction, HTTP retry, updater checksums/listing/lock/rollback/dev guards, RPC contract, EN/RU parity.
+- `npm run build` typechecks TypeScript + `gui/*.js` against contract 1.22 and regenerates `gui/core.js`; CI runs on Linux/Windows/macOS and asserts `gui/core.js` is current on Linux.
 
 ## Known limits
 
 - No account switcher: only the first working credential is shown; multi-account is guarded in cache/history/alerts.
 - The updater verifies a SHA-256 manifest, not a cryptographic signature.
-- Runtime requirements differ: server + Desktop GUI need Node >= 20; the optional TUI entrypoint inherits `@opentui/core` engines (Node >= 26.4 or Bun >= 1.3.14) and needs `npm install` (`solid-js`/`@opentui/solid`). CI builds/tests on Node 24 without running TUI.
+- Runtime requirements differ: OpenCode Desktop 2.6.x loads the Psychoscript GUI (contract 1.22; the legacy Electron `.cjs` bundle was dropped in 2.6); server + TUI need Node >= 20, and the optional TUI entrypoint needs `npm install` (`solid-js`/`@opentui/solid`) and inherits `@opentui/core` engines (Node >= 26.4 or Bun >= 1.3.14). CI builds/tests on Node 24 without running TUI or Desktop.
 - RPC exposure and auth are controlled by the OpenCode host.

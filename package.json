@@ -1,6 +1,6 @@
 {
   "name": "opencode-limits-go",
-  "version": "1.8.0",
+  "version": "2.0.0",
   "description": "OpenCode Go usage limits (5h / 1w / 1m) for OpenCode TUI and Desktop GUI",
   "license": "MIT",
   "keywords": [
@@ -22,24 +22,23 @@
   "exports": {
     ".": "./src/index.ts",
     "./tui": "./src/tui.tsx",
-    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./gui-experimental": "./gui/plugin.toml",
     "./rpc": "./src/rpc.ts"
   },
   "files": [
     "src",
-    "dist",
+    "gui",
     "docs",
     "README.md",
     "SPEC.md",
     "LICENSE",
-    "tsconfig.json",
-    "tsconfig.gui.json",
-    "vite.config.ts"
+    "tsconfig.json"
   ],
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.gui.json",
-    "test": "node --experimental-strip-types --test src/core/*.test.ts src/server/*.test.ts src/ui-state/*.test.ts src/present/*.test.ts",
-    "build": "npm run typecheck && vite build"
+    "typecheck": "tsc -p tsconfig.json && tsc -p gui/tsconfig.json",
+    "build:core": "node scripts/build-gui-core.mjs",
+    "build": "npm run typecheck && npm run build:core",
+    "test": "node --experimental-strip-types --test src/core/*.test.ts src/server/*.test.ts src/ui-state/*.test.ts src/present/*.test.ts src/gui-psycho/*.test.ts"
   },
   "engines": {
     "node": ">=20"
@@ -50,10 +49,9 @@
     "solid-js": "^1.9.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.3.0",
+    "@opencode/plugin": "2.6.4",
     "@opentui/core": "^0.9.2",
-    "typescript": "^5.9.3",
-    "vite": "^7.0.0",
-    "vite-plugin-solid": "^2.11.0"
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3"
   }
 }

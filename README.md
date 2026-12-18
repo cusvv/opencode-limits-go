@@ -4,10 +4,10 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/cusvv/opencode-limits-go/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/cusvv/opencode-limits-go/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/opencode-limits-go?style=flat-square)](https://www.npmjs.com/package/opencode-limits-go)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![OpenCode](https://img.shields.io/badge/OpenCode-v2.3%2B-111827?style=flat-square)](https://opencode.ai)
+[![OpenCode](https://img.shields.io/badge/OpenCode-v2.6%2B-111827?style=flat-square)](https://opencode.ai)
 [![Language](https://img.shields.io/badge/Lang-EN%20%7C%20RU-16a34a?style=flat-square)](#localization)
 
-**OpenCode Go** quota monitor plugin for **OpenCode v2.3+** (TUI & Desktop GUI).
+**OpenCode Go** quota monitor plugin for **OpenCode v2.6+** (TUI & Psychoscript Desktop GUI).
 
 Live usage across all three OpenCode Go windows — **5-hour rolling**, **weekly**, and **monthly** — with risk verdicts, pace estimation, a 5h trend sparkline, threshold & reset alerts, deep strip/dialog customization, English/Russian localization, and checksum-verified GitHub updates.
 
@@ -63,7 +63,7 @@ TUI is intentionally one line in the sidebar:
 
 ## Installation
 
-Requires **OpenCode v2.3.0+**, an active OpenCode Go credential (`opencode auth login` or `OPENCODE_API_KEY`), and **Node.js >= 20** for the server and Desktop GUI. The optional TUI entrypoint depends on `@opentui/core` and inherits its engines: **Node >= 26.4 or Bun >= 1.3.14**. CI runs on Node 24 to typecheck, test, and build, and does not execute the TUI runtime.
+Requires **OpenCode v2.6.0+** — Desktop 2.6.x loads the Psychoscript GUI (`gui/plugin.toml`, contract 1.22); the legacy Electron `.cjs` bundle was removed in 2.6 — an active OpenCode Go credential (`opencode auth login` or `OPENCODE_API_KEY`), and **Node.js >= 20** for installation/development. The optional TUI entrypoint depends on `@opentui/core` and inherits its engines: **Node >= 26.4 or Bun >= 1.3.14**. CI runs on Node 24 to typecheck, test, and build, and does not execute the TUI or Desktop runtime.
 
 ### Option 1: OpenCode CLI (recommended)
 
@@ -89,7 +89,7 @@ git clone https://github.com/cusvv/opencode-limits-go.git "$env:USERPROFILE\.con
 cd "$env:USERPROFILE\.config\opencode\local-plugins\opencode-limits-go"; npm install
 ```
 
-`npm install` is required for the TUI entrypoint (`solid-js` and `@opentui/solid`). The Desktop GUI bundle is prebuilt. Server and Desktop need Node >= 20; the TUI runtime additionally requires `@opentui/core` engines (Node >= 26.4 or Bun >= 1.3.14).
+`npm install` is required for the TUI entrypoint (`solid-js` and `@opentui/solid`). The Desktop GUI is plain Psychoscript CommonJS (`gui/plugin.toml` + `gui/*.js`, with prebuilt `gui/core.js`), so it needs no build step at install time. Node >= 20 is needed for installation/development; the TUI runtime additionally requires `@opentui/core` engines (Node >= 26.4 or Bun >= 1.3.14).
 
 ### Option 3: Release archive
 
@@ -194,6 +194,10 @@ A healthy response has `"ok": true` and a non-empty `rows` array with language-n
 - Check the `plugins` entry and restart the app. Local installs must point at the directory containing `package.json`.
 - Run `npm install` in the plugin directory if the TUI strip never appears but Desktop works.
 
+**Desktop GUI missing after updating OpenCode**
+- OpenCode 2.6 dropped legacy Electron `.cjs` GUI bundles. This version ships the GUI as a Psychoscript plugin (`gui/plugin.toml`, exported as `./gui-experimental`). Fully restart OpenCode Desktop after installing; reloading config in a running app does not re-resolve the package manifest.
+- Verify the manifest and `gui/init.js` are present in the plugin directory, and that OpenCode is v2.6.0 or newer.
+
 **`NO_TOKEN` / `401` / `403`**
 - Run `opencode auth login`, or set `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY` and restart.
 - In Desktop, the error dialog has **Copy login cmd**, **Console**, and **Retry**.
@@ -230,10 +234,10 @@ Follows your OpenCode UI language (**English** / **Russian**), or can be overrid
 ```sh
 npm install
 npm test          # core + server + ui-state + present tests (contract, parity, alerts)
-npm run build     # typecheck server/TUI/GUI and rebuild dist/gui-experimental.cjs
+npm run build     # typecheck server/TUI and gui/*.js, then rebuild gui/core.js
 ```
 
-CI uses Node 24 on Linux, Windows, and macOS. It typechecks/tests/builds the plugin but does not launch the TUI runtime; local TUI use must satisfy `@opentui/core` engines (Node >= 26.4 or Bun >= 1.3.14).
+CI uses Node 24 on Linux, Windows, and macOS. It typechecks/tests/builds the plugin but does not launch the TUI or Desktop runtime; local TUI use must satisfy `@opentui/core` engines (Node >= 26.4 or Bun >= 1.3.14).
 
 ### Project architecture
 
@@ -241,8 +245,8 @@ CI uses Node 24 on Linux, Windows, and macOS. It typechecks/tests/builds the plu
 src/
   index.ts              Wiring: plugin setup, RPC handlers, timers
   rpc.ts / rpc/         Portable RPC contract (status, prefs, updates, diagnostics, events)
-  gui.tsx, tui.tsx      Desktop/TUI entrypoints
-  gui/, tui/            Presentation only (Solid GUI modules, terminal UI modules)
+  tui.tsx, tui/         TUI entrypoint and terminal presentation
+  gui-psycho/           GUI i18n copy and core-entry.ts (bundled into gui/core.js)
 
   core/                 Domain: types, parsing, window risk, pace, alert detection, stats
   present/              Copy/format: labels, durations, errors, alerts, verdicts, TUI text
@@ -258,8 +262,13 @@ src/
     credentials/        auth facade + identity/resolver/sources
     updater/            Checksum-verified GitHub release check, install, rollback
 
-dist/
-  gui-experimental.cjs  Prebuilt CommonJS Desktop GUI bundle
+gui/                    Psychoscript Desktop GUI (loaded from package export ./gui-experimental)
+  plugin.toml           Manifest: id, contract 1.22, entry init.js, capabilities server-rpc
+  init.js               plugin.defineWindow: commands, dialog, settings page, slots, titlebar
+  state.js              RPC pump, shared/GUI prefs, alerts, Zen stats, update checks
+  view.js               ui.* builders: strip, limits dialog, settings page
+  format.js             GUI formatting helpers
+  core.js               Generated bundle of src/core, src/present, src/ui-state/alerts, i18n
 ```
 
 ---
