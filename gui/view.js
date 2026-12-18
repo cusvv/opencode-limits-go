@@ -94,7 +94,7 @@ function createViews(deps) {
     }
 
     /**
-     * @param {{ card: any, variant: "bottom" | "top", preview?: boolean, active?: boolean, compact?: boolean }} opts
+     * @param {{ card: any, variant: "bottom" | "top" | "titlebar", preview?: boolean, active?: boolean, compact?: boolean }} opts
      * @returns {UiNode | null}
      */
     function buildStrip(opts) {
@@ -108,6 +108,7 @@ function createViews(deps) {
             const placement = p.placement
             if (variant === "bottom" && placement !== "bottom" && placement !== "both") return null
             if (variant === "top" && placement !== "top" && placement !== "both") return null
+            if (variant === "titlebar" && placement !== "titlebar") return null
             if (variant === "top" && active === false) return null
         }
         const palette = fmt.resolvePalette(p.palette)
@@ -118,8 +119,9 @@ function createViews(deps) {
                 fmt.DENSITY_METRICS
             )[String(p.density)] || fmt.DENSITY_METRICS.normal
         const now = Date.now()
-        const showBars = p.showBars === true && !(variant === "top" && compact === true)
-        const showPct = p.showPercent === true || p.showBars !== true || (variant === "top" && compact === true)
+        const chrome = variant === "top" || variant === "titlebar"
+        const showBars = p.showBars === true && !(chrome && compact === true)
+        const showPct = p.showPercent === true || p.showBars !== true || (chrome && compact === true)
         const rows = card && card.ok ? core.selectStripRows(card.rows, state.visibleWindows(), p.stripMode) : []
         const base = t("command.limits")
         const errorText =
@@ -210,12 +212,12 @@ function createViews(deps) {
                 help: tooltip,
                 cursor: preview ? "default" : "pointer",
                 align: "center",
-                gap: variant === "top" ? 6 : metrics.gap,
-                px: variant === "top" ? 8 : 10,
-                py: variant === "top" ? 4 : 3,
+                gap: chrome ? 6 : metrics.gap,
+                px: chrome ? 8 : 10,
+                py: chrome ? 4 : 3,
                 radius: 6,
-                border: variant === "top" ? "border-base" : undefined,
-                fill: variant === "top" ? "surface-1" : undefined,
+                border: chrome ? "border-base" : undefined,
+                fill: chrome ? "surface-1" : undefined,
                 hover: preview ? undefined : "surface-hover",
                 onPress: preview ? undefined : () => void state.showLimits(true),
             },
@@ -230,7 +232,7 @@ function createViews(deps) {
 
     /**
      * @param {View} view
-     * @param {"bottom" | "top"} kind
+     * @param {"bottom" | "top" | "titlebar"} kind
      * @param {SlotProps} props
      */
     function renderStripSlot(view, kind, props) {
@@ -244,31 +246,6 @@ function createViews(deps) {
                 compact: props?.compact === true,
             }),
         )
-    }
-
-    function titlebarView() {
-        const p = state.guiPrefs()
-        if (p.placement !== "titlebar" || state.isAutoHidden()) return null
-        const card = state.card()
-        const l = state.lang()
-        const t = state.t
-        const s = state.sharedPrefs()
-        const rem = s.showRemaining === true
-        const rows = card && card.ok ? core.selectStripRows(card.rows, state.visibleWindows(), p.stripMode) : []
-        const label =
-            card && card.ok
-                ? rows
-                      .map((/** @type {any} */ r) => {
-                          const pct = core.displayPercent(r.used, rem)
-                          return p.showLabels ? `${core.windowLabel(r, l)} ${pct}%` : `${pct}%`
-                      })
-                      .join(" · ")
-                : `${t("command.limits")}: ${state.ready() ? core.shortErrorLabel(core.cardErrorText(card, l), l) : "…"}`
-        const title =
-            card && card.ok
-                ? `${t("command.limits")}: ${core.cardText(card, l)}`
-                : `${t("command.limits")}: ${core.cardErrorText(card, l) || label}`
-        return { label: label || t("command.limits"), title, icon: "status" }
     }
 
     /**
@@ -729,7 +706,7 @@ function createViews(deps) {
 
         const preview = buildStrip({
             card: PREVIEW_CARD,
-            variant: p.placement === "top" ? "top" : "bottom",
+            variant: p.placement === "top" || p.placement === "titlebar" ? "top" : "bottom",
             preview: true,
         })
         const presetKeys = ["standard", "only5h", "text", "minimal"]
@@ -1078,7 +1055,6 @@ function createViews(deps) {
         renderLimitsDialog,
         renderSettingsPage,
         renderSettingsActions,
-        titlebarView,
         buildStrip,
     }
 }

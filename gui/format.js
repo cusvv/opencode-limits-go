@@ -208,7 +208,7 @@ function settingsEntries(t) {
             id: "opencode-limits-go-placement",
             title: t("settings.placement.title"),
             description: t("settings.placement.description"),
-            keywords: "position bottom top header titlebar sidebar",
+            keywords: "position bottom top header titlebar window",
         },
         {
             id: "opencode-limits-go-stripmode",

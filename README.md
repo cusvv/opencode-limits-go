@@ -264,7 +264,7 @@ src/
 
 gui/                    Psychoscript Desktop GUI (loaded from package export ./gui-experimental)
   plugin.toml           Manifest: id, contract 1.22, entry init.js, capabilities server-rpc
-  init.js               plugin.defineWindow: commands, dialog, settings page, slots, titlebar
+  init.js               plugin.defineWindow: commands, dialog, settings page, slots
   state.js              RPC pump, shared/GUI prefs, alerts, Zen stats, update checks
   view.js               ui.* builders: strip, limits dialog, settings page
   format.js             GUI formatting helpers

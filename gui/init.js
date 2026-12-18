@@ -59,11 +59,10 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view, props) => views.renderStripSlot(view, "top", props),
     })
 
-    ctx.AddTitlebarItem({
-        id: "limits",
-        show: () => views.titlebarView(),
-        run: () => {
-            void state.showLimits(true)
-        },
+    ctx.AddSlot({
+        id: "strip-titlebar",
+        at: "titlebar.end",
+        order: 30,
+        render: (view, props) => views.renderStripSlot(view, "titlebar", props),
     })
 })
